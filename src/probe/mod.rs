@@ -88,8 +88,9 @@ pub fn order(link: &Link) -> Vec<Backend> {
     match link.site {
         Site::YouTube | Site::Twitch | Site::Vimeo | Site::Dailymotion | Site::SoundCloud
         | Site::LinkedIn | Site::Other => vec![YtDlp],
-        Site::X => vec![Gallery],
         Site::Reddit | Site::Facebook | Site::Snapchat => vec![YtDlp, Gallery],
+        // gallery-dl primero: trae fotos, vídeos y GIFs. yt-dlp queda de reserva.
+        Site::X => vec![Gallery, YtDlp],
         Site::Instagram if path.starts_with("/reel") => vec![YtDlp, Gallery],
         Site::TikTok if !path.contains("/photo/") => vec![YtDlp, Gallery],
         Site::Instagram | Site::TikTok | Site::Pinterest | Site::Bluesky | Site::Tumblr => {
@@ -259,13 +260,43 @@ mod tests {
     use super::*;
     use crate::link::parse;
 
+    /// `MULTIDOWN_LINKS="url url …" cargo test sondeo_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "usa internet y los motores instalados"]
+    fn sondeo_real() {
+        let engines = Engines::new(Engines::default_root());
+        let config = Config { dest: ".".into(), session: Session::None };
+        for url in std::env::var("MULTIDOWN_LINKS").unwrap_or_default().split_whitespace() {
+            let link = parse(url).unwrap();
+            let start = std::time::Instant::now();
+            let result = match probe(&link, &config, &engines, &CancelFlag::default()) {
+                Ok((media, backend)) => match media.content {
+                    Content::Video { video, audio } => format!(
+                        "OK {backend:?} video {:?} audio {}",
+                        video.iter().map(|v| v.label.clone()).collect::<Vec<_>>(),
+                        audio.len()
+                    ),
+                    Content::Gallery(items) => format!(
+                        "OK {backend:?} galeria {:?}",
+                        items.iter().map(|i| i.kind).collect::<Vec<_>>()
+                    ),
+                },
+                Err((error, detail)) => {
+                    let line = detail.lines().find(|l| l.contains("rror")).unwrap_or("");
+                    format!("FALLO {error:?} {}", line.chars().take(160).collect::<String>())
+                }
+            };
+            println!("{} {:>5} ms  {url}\n    {result}", format!("{:?}", link.site), start.elapsed().as_millis());
+        }
+    }
+
     #[test]
     fn orden_por_sitio_y_ruta() {
         use Backend::{Gallery as G, YtDlp as Y};
         for (url, expected) in [
             ("https://youtu.be/a", vec![Y]),
             ("https://example.com/v", vec![Y]),
-            ("https://x.com/a/status/1", vec![G]),
+            ("https://x.com/a/status/1", vec![G, Y]),
             ("https://www.reddit.com/r/a/comments/b/c", vec![Y, G]),
             ("https://www.instagram.com/reel/a/", vec![Y, G]),
             ("https://www.instagram.com/p/a/", vec![G, Y]),

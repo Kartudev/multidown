@@ -223,7 +223,9 @@ fn failure<'a>(app: &'a App, error: &ProbeError) -> View<'a> {
     for (label, message) in actions {
         buttons = buttons.push(action(label, message));
     }
-    buttons = buttons.push(action("Copiar detalle", Message::CopyDetail));
+    if matches!(&app.analysis, Analysis::Failed { detail, .. } if !detail.is_empty()) {
+        buttons = buttons.push(action("Copiar detalle", Message::CopyDetail));
+    }
     let mut all = column![text(sentence).size(17).style(text::danger), buttons].spacing(12);
     if let ProbeError::Engine(line) = error {
         all = all.push(muted(line.clone()));
