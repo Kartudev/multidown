@@ -36,13 +36,17 @@ Probado el 8 de diciembre de 2026 con un enlace público y sin iniciar sesión. 
 | TikTok, Facebook, LinkedIn | Funciona el análisis |
 | Pinterest, Bluesky, SoundCloud, Twitch | Funciona |
 | Reddit | Pide sesión (bloquea las visitas anónimas) |
-| Vimeo | Falló: la web respondió 403 |
-| Dailymotion | Falló: yt-dlp no encontró formatos |
-| Tumblr | Falló: límite de peticiones de la clave pública de gallery-dl |
-| Snapchat Spotlight | Falló con el enlace probado |
+| Vimeo | La web rechaza las visitas anónimas (403); la app lo explica y ofrece usar tu sesión |
+| Dailymotion | Funciona |
+| Tumblr | Falla cuando se agota la clave pública de gallery-dl; la app pide probar más tarde |
+| Snapchat Spotlight | Falló con el enlace probado: yt-dlp y gallery-dl no leen la página |
 | Threads | No compatible |
 
-**Sesión:** cuando una web la pide, se puede usar Firefox o un archivo `cookies.txt`. Las cookies de Chrome y Edge no se pueden leer en Windows. La app no copia ni guarda las cookies, solo recuerda cuál elegiste. Si eliges un `cookies.txt`, los propios motores pueden reescribirlo para renovar la sesión.
+**Sesión:** cuando una web la pide, la app ofrece los navegadores que encuentra (Firefox, LibreWolf, Waterfox, Zen, Chrome, Edge, Brave, Opera, Vivaldi y Chromium) o un archivo `cookies.txt`. En Windows, Chrome, Edge y Brave suelen cifrar sus cookies de forma que no se pueden leer; Firefox y sus derivados funcionan mejor. La app no copia ni guarda las cookies, solo recuerda cuál elegiste. Si eliges un `cookies.txt`, los propios motores pueden reescribirlo para renovar la sesión.
+
+**Actualizaciones:** al abrir, la app consulta las publicaciones de GitHub. Si hay una versión nueva, el botón junto al nombre la descarga, comprueba su suma SHA-256, sustituye el `.exe` y la reinicia. La 0.1.0 no lo tiene: desde ella hay que bajar la nueva a mano.
+
+**Idioma:** el de Windows, entre español, inglés, francés, alemán, portugués e italiano. Con cualquier otro, inglés.
 
 ## Compilar
 

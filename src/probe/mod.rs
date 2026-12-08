@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::config::{Config, Session};
 use crate::engines::process::{self, CancelFlag, RunError};
 use crate::engines::{Engine, Engines};
+use crate::i18n::{fill, t};
 use crate::link::{Link, Site};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -73,6 +74,11 @@ pub enum ProbeError {
     Offline,
     Outdated,
     Playlist,
+    /// La web respondió que no (403).
+    Blocked,
+    RateLimited,
+    /// No se pudieron leer las cookies del navegador elegido.
+    Cookies,
     Engine(String),
 }
 
@@ -150,7 +156,7 @@ pub fn is_collection(link: &Link) -> bool {
 pub fn session_args(session: &Session) -> Vec<String> {
     match session {
         Session::None => Vec::new(),
-        Session::Firefox => vec!["--cookies-from-browser".into(), "firefox".into()],
+        Session::Browser(browser) => vec!["--cookies-from-browser".into(), browser.argument()],
         Session::CookiesFile(file) => vec!["--cookies".into(), file.display().to_string()],
     }
 }
@@ -177,8 +183,11 @@ fn weight(error: &ProbeError) -> u8 {
         ProbeError::Engine(_) => 1,
         ProbeError::Outdated => 2,
         ProbeError::Playlist => 3,
-        ProbeError::NeedsLogin => 4,
-        ProbeError::Offline => 5,
+        ProbeError::Blocked => 4,
+        ProbeError::RateLimited => 5,
+        ProbeError::NeedsLogin => 6,
+        ProbeError::Cookies => 7,
+        ProbeError::Offline => 8,
     }
 }
 
@@ -220,7 +229,7 @@ fn attempt(
         };
         let exe = engines
             .path(engine)
-            .ok_or_else(|| ProbeError::Engine(format!("Falta {}", engine.name())))?;
+            .ok_or_else(|| ProbeError::Engine(fill(t().missing, engine.name())))?;
         let mut command = process::command(&exe);
         command.args(probe_args(backend, link, config, engines));
         let mut json = String::new();
@@ -230,9 +239,9 @@ fn attempt(
         });
         let output = match output {
             Ok(output) => output,
-            Err(RunError::Cancelled) => return Err(ProbeError::Engine("Cancelado".into())),
+            Err(RunError::Cancelled) => return Err(ProbeError::Engine(t().cancelled.into())),
             Err(RunError::TimedOut) => {
-                failure = worst(failure, ProbeError::Engine("La web tarda demasiado en responder".into()));
+                failure = worst(failure, ProbeError::Engine(t().slow.into()));
                 continue;
             }
             Err(RunError::Spawn(e)) => return Err(ProbeError::Engine(e)),
@@ -387,8 +396,14 @@ mod tests {
 
     #[test]
     fn cookies_segun_sesion() {
+        use crate::config::Browser;
         assert!(session_args(&Session::None).is_empty());
-        assert_eq!(session_args(&Session::Firefox), ["--cookies-from-browser", "firefox"]);
+        for (browser, name) in [(Browser::Firefox, "firefox"), (Browser::Edge, "edge"), (Browser::Brave, "brave")] {
+            assert_eq!(session_args(&Session::Browser(browser)), ["--cookies-from-browser", name]);
+        }
+        // Los derivados de Firefox se leen indicando su carpeta de perfiles.
+        let zen = session_args(&Session::Browser(Browser::Zen));
+        assert!(zen[1].starts_with("firefox:") && zen[1].ends_with("Profiles"), "{zen:?}");
         assert_eq!(session_args(&Session::CookiesFile("c.txt".into())), ["--cookies", "c.txt"]);
     }
 
@@ -398,5 +413,6 @@ mod tests {
         assert_eq!(worst(NeedsLogin, Unsupported), NeedsLogin);
         assert_eq!(worst(Unsupported, NeedsLogin), NeedsLogin);
         assert_eq!(worst(Unsupported, Engine("x".into())), Engine("x".into()));
+        assert_eq!(worst(RateLimited, Blocked), RateLimited);
     }
 }

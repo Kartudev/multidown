@@ -2,11 +2,13 @@
 
 use serde_json::Value;
 
+use crate::i18n::{fill, t};
+
 use super::{AudioEntry, AudioOption, Content, Media, ProbeError, VideoOption};
 
 pub fn parse(json: &str) -> Result<Media, ProbeError> {
     let root: Value = serde_json::from_str(json)
-        .map_err(|e| ProbeError::Engine(format!("Respuesta ilegible de yt-dlp: {e}")))?;
+        .map_err(|e| ProbeError::Engine(format!("{}: {e}", fill(t().unreadable, "yt-dlp"))))?;
     if root["_type"] == "playlist" {
         return Err(ProbeError::Playlist);
     }
@@ -83,7 +85,7 @@ pub fn parse(json: &str) -> Result<Media, ProbeError> {
 
     let text = |key: &str| root[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
     Ok(Media {
-        title: text("title").unwrap_or_else(|| "Sin título".to_owned()),
+        title: text("title").unwrap_or_else(|| t().untitled.to_owned()),
         author: text("uploader").or_else(|| text("channel")),
         duration: duration.map(|d| d.round() as u32),
         thumbnail: text("thumbnail"),

@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::i18n::{fill, t};
+
 use super::{Content, Item, ItemKind, Media, ProbeError, error};
 
 const FILE: i64 = 3;
@@ -9,7 +11,7 @@ const FAILURE: i64 = -1;
 
 fn messages(json: &str) -> Result<Vec<Value>, ProbeError> {
     serde_json::from_str(json)
-        .map_err(|e| ProbeError::Engine(format!("Respuesta ilegible de gallery-dl: {e}")))
+        .map_err(|e| ProbeError::Engine(format!("{}: {e}", fill(t().unreadable, "gallery-dl"))))
 }
 
 pub fn parse(json: &str) -> Result<Media, ProbeError> {
@@ -50,7 +52,7 @@ pub fn parse(json: &str) -> Result<Media, ProbeError> {
         return Err(failure.unwrap_or(ProbeError::Unsupported));
     }
     Ok(Media {
-        title: title.unwrap_or_else(|| "Publicación".to_owned()),
+        title: title.unwrap_or_else(|| t().post.to_owned()),
         author,
         duration: None,
         thumbnail: items[0].preview.clone(),
