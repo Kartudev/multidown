@@ -15,6 +15,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 dirs = "5"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [patch.crates-io]
 iced = { git = "https://github.com/Kartudev/ferroiced", rev = "3becf973141bdb4873ea2b9d8acab2bb603294ae" }
