@@ -1,6 +1,6 @@
 [package]
 name = "multidown"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Descarga videos, audio e imagenes de redes sociales pegando un enlace"
@@ -15,7 +15,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 dirs = "5"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }

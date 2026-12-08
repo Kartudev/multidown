@@ -13,13 +13,15 @@ use iced::keyboard::{self, Key};
 use iced::widget::{Id, image, operation};
 use iced::{Event, Size, Subscription, Task, clipboard, event, window};
 
-use crate::config::{Config, Session, config_path};
+use crate::config::{Browser, Config, Session, config_path};
 use crate::download::{self, Choice, Progress, Request};
 use crate::engines::process::CancelFlag;
 use crate::engines::{Engine, Engines, install};
+use crate::i18n::{fill, t};
 use crate::link::{self, Link, Site};
 use crate::logo;
 use crate::probe::{self, Backend, Content, Media, ProbeError};
+use crate::update::{self, Release};
 
 const INPUT: &str = "link";
 
@@ -42,7 +44,7 @@ pub enum Message {
     Reveal(PathBuf),
     PickFolder,
     FolderPicked(Option<PathBuf>),
-    UseFirefox,
+    UseBrowser(Browser),
     PickCookies,
     CookiesPicked(Option<PathBuf>),
     ForgetSession,
@@ -53,6 +55,10 @@ pub enum Message {
     UpdateEngines,
     Updated(Result<(), String>),
     SystemTheme(iced::theme::Mode),
+    CheckUpdate,
+    UpdateChecked(Result<Option<Release>, String>),
+    InstallUpdate,
+    UpdateInstalled(Result<(), String>),
     /// Un fotograma de la animación de espera.
     Tick,
     CloseRequested(window::Id),
@@ -93,7 +99,19 @@ pub struct Job {
     cancel: CancelFlag,
 }
 
+/// Estado de la actualización de la propia aplicación.
+#[derive(Debug)]
+pub enum Update {
+    Idle,
+    Checking,
+    Current,
+    Available(Release),
+    Installing,
+    Failed(String),
+}
+
 pub struct App {
+    pub release: Update,
     pub input: String,
     pub config: Config,
     engines: Engines,
@@ -102,6 +120,8 @@ pub struct App {
     pub setup_failed: bool,
     pub updating: bool,
     pub analysis: Analysis,
+    /// Navegadores con perfil en este equipo; se miran al hacer falta.
+    pub browsers: Vec<Browser>,
     /// Número del análisis en curso; los resultados de otros se ignoran.
     seq: u64,
     cancel: CancelFlag,
@@ -146,6 +166,15 @@ pub fn run(start: Instant) -> iced::Result {
     .run()
 }
 
+fn check_update() -> Task<Message> {
+    background(|tx| {
+        if let Ok(exe) = std::env::current_exe() {
+            update::cleanup(&exe);
+        }
+        let _ = tx.unbounded_send(Message::UpdateChecked(update::check()));
+    })
+}
+
 /// Trabajo en un hilo propio; no arranca hasta que la interfaz ejecuta la tarea.
 fn background<T: Send + 'static>(work: impl FnOnce(UnboundedSender<T>) + Send + 'static) -> Task<T> {
     Task::run(
@@ -163,6 +192,7 @@ impl App {
     pub fn new(config: Config, engines: Engines, start: Instant) -> Self {
         let missing = engines.missing();
         App {
+            release: Update::Idle,
             input: String::new(),
             config,
             engines,
@@ -171,6 +201,7 @@ impl App {
             setup_failed: false,
             updating: false,
             analysis: Analysis::Idle,
+            browsers: Vec::new(),
             seq: 0,
             cancel: CancelFlag::default(),
             previews: Default::default(),
@@ -218,7 +249,10 @@ impl App {
                         self.analysis = Analysis::Done { link, media, backend };
                         return previews;
                     }
-                    Err((error, detail)) => self.analysis = Analysis::Failed { link, error, detail },
+                    Err((error, detail)) => {
+                        self.browsers = Browser::installed();
+                        self.analysis = Analysis::Failed { link, error, detail };
+                    }
                 }
             }
             Message::Preview(seq, index, handle) if seq == self.seq => {
@@ -266,7 +300,7 @@ impl App {
                 self.config.dest = folder;
                 self.save();
             }
-            Message::UseFirefox => return self.set_session(Session::Firefox),
+            Message::UseBrowser(browser) => return self.set_session(Session::Browser(browser)),
             Message::PickCookies => {
                 let dialog = rfd::AsyncFileDialog::new().add_filter("cookies.txt", &["txt"]);
                 return Task::perform(dialog.pick_file(), |f| {
@@ -309,6 +343,37 @@ impl App {
                 }
             }
             Message::SystemTheme(mode) => self.dark = mode == iced::theme::Mode::Dark,
+            Message::CheckUpdate => {
+                self.release = Update::Checking;
+                return check_update();
+            }
+            Message::UpdateChecked(result) => {
+                // La comprobación del arranque no molesta si falla.
+                let asked = matches!(self.release, Update::Checking);
+                match result {
+                    Ok(Some(release)) => self.release = Update::Available(release),
+                    Ok(None) => self.release = Update::Current,
+                    Err(error) if asked => self.release = Update::Failed(error),
+                    Err(_) => {}
+                }
+            }
+            // Reiniciar cortaría las descargas en marcha.
+            Message::InstallUpdate if self.jobs.iter().all(|j| j.result.is_some()) => {
+                if let Update::Available(release) = &self.release {
+                    let release = release.clone();
+                    self.release = Update::Installing;
+                    return background(move |tx| {
+                        let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                            update::apply(&release, &exe)?;
+                            std::process::Command::new(exe).spawn().map(drop).map_err(|e| e.to_string())
+                        });
+                        let _ = tx.unbounded_send(Message::UpdateInstalled(result));
+                    });
+                }
+            }
+            Message::InstallUpdate => {}
+            Message::UpdateInstalled(Ok(())) => return iced::exit(),
+            Message::UpdateInstalled(Err(error)) => self.release = Update::Failed(error),
             Message::CloseRequested(id) => {
                 self.closing = true;
                 let active: Vec<&Job> = self.jobs.iter().filter(|j| j.result.is_none()).collect();
@@ -343,7 +408,7 @@ impl App {
             Ok(link) => Task::done(Message::Pasted(link)),
             Err(_) => clipboard::read().map(Message::ClipboardAtStart),
         };
-        Task::batch([start, self.prepare_engines()])
+        Task::batch([start, self.prepare_engines(), check_update()])
     }
 
     /// Instala lo que falte y después busca versiones nuevas.
@@ -387,7 +452,7 @@ impl App {
                     Some(percent) => format!("{percent} %"),
                     None => format!("{} MB", done / 1_000_000),
                 };
-                self.setup = Some(format!("Preparando por primera vez: {} {amount}", engine.name()));
+                self.setup = Some(fill(t().setting_up, format!("{} {amount}", engine.name())));
             }
             SetupEvent::Installed(engine) => {
                 self.missing.retain(|e| *e != engine);
@@ -696,12 +761,43 @@ mod tests {
     }
 
     #[test]
+    fn el_boton_de_actualizar_sigue_el_estado() {
+        let mut a = app();
+        let release = crate::update::Release { version: "9.0.0".into(), exe_url: String::new(), sums_url: String::new() };
+        let _ = a.update(Message::CheckUpdate);
+        assert!(matches!(a.release, Update::Checking));
+        let _ = a.update(Message::UpdateChecked(Ok(Some(release.clone()))));
+        assert!(matches!(&a.release, Update::Available(r) if r.version == "9.0.0"));
+        let _ = a.update(Message::InstallUpdate);
+        assert!(matches!(a.release, Update::Installing));
+        let _ = a.update(Message::UpdateInstalled(Err("x".into())));
+        assert!(matches!(a.release, Update::Failed(_)));
+        let _ = a.update(Message::UpdateChecked(Ok(None)));
+        assert!(matches!(a.release, Update::Current));
+    }
+
+    #[test]
+    fn no_se_reinicia_con_descargas_en_marcha() {
+        let mut a = app();
+        paste(&mut a, "https://youtu.be/a");
+        let _ = a.update(Message::Probed(a.seq, Ok((media(), Backend::YtDlp))));
+        let _ = a.update(Message::Pick(Choice::Video(720)));
+        a.release = Update::Available(crate::update::Release { version: "9.0.0".into(), exe_url: String::new(), sums_url: String::new() });
+        let _ = a.update(Message::InstallUpdate);
+        assert!(matches!(a.release, Update::Available(_)));
+    }
+
+    #[test]
     fn cada_error_tiene_frase_y_accion() {
         use ProbeError::*;
-        for e in [NeedsLogin, Unsupported, Offline, Outdated, Playlist, Engine("x".into())] {
-            let (text, actions) = view::explain(&e);
+        let browsers = [Browser::Firefox, Browser::Edge];
+        for e in [NeedsLogin, Blocked, RateLimited, Cookies, Unsupported, Offline, Outdated, Playlist, Engine("x".into())] {
+            let (text, actions) = view::explain(&e, &browsers);
             assert!(!text.is_empty());
             assert_eq!(actions.is_empty(), matches!(e, Unsupported | Playlist), "{e:?}");
+            // Donde ayuda la sesión, un botón por navegador y otro para el archivo.
+            let sessions = actions.iter().filter(|a| matches!(a.1, Message::UseBrowser(_))).count();
+            assert_eq!(sessions, if matches!(e, NeedsLogin | Blocked | Cookies) { 2 } else { 0 }, "{e:?}");
         }
     }
 }

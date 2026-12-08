@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 use super::{Engine, Engines};
+use crate::i18n::{fill, t};
 
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
@@ -65,7 +66,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
 fn latest(engine: Engine) -> Result<Release, String> {
     let source = source(engine);
     let text = fetch_text(source.release)
-        .map_err(|e| format!("No se pudo consultar {}: {e}", engine.name()))?;
+        .map_err(|e| format!("{}: {e}", fill(t().query_failed, engine.name())))?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let url = |name: &str| {
         json["assets"]
@@ -74,7 +75,7 @@ fn latest(engine: Engine) -> Result<Release, String> {
             .and_then(|a| a["browser_download_url"].as_str())
             .filter(|u| u.starts_with("https://"))
             .map(str::to_owned)
-            .ok_or_else(|| format!("La publicación de {} no trae {name}", engine.name()))
+            .ok_or_else(|| format!("{}: {name}", fill(t().release_without, engine.name())))
     };
     let version: String = json["tag_name"]
         .as_str()
@@ -100,10 +101,10 @@ fn install_release(
     release: &Release,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
-    let fail = |e: String| format!("No se pudo descargar {}: {e}", engine.name());
+    let fail = |e: String| format!("{}: {e}", fill(t().download_failed, engine.name()));
     let sums = fetch_text(&release.sums_url).map_err(fail)?;
     let expected = find_sum(&sums, source(engine).asset)
-        .ok_or_else(|| fail("no hay suma de verificación publicada".into()))?;
+        .ok_or_else(|| fail(t().no_checksum.into()))?;
 
     fs::create_dir_all(engines.root()).map_err(|e| fail(e.to_string()))?;
     let temp = engines.root().join(format!("{}-{}.download", engine.name(), std::process::id()));
@@ -156,11 +157,11 @@ pub fn update(engines: &Engines) -> Result<(), String> {
 pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, version: &str) -> Result<(), String> {
     static PLACING: Mutex<()> = Mutex::new(());
     let _one = PLACING.lock().unwrap_or_else(|e| e.into_inner());
-    let io = |e: std::io::Error| format!("No se pudo instalar {}: {e}", engine.name());
+    let io = |e: std::io::Error| format!("{}: {e}", fill(t().install_failed, engine.name()));
     let mut hasher = Sha256::new();
     std::io::copy(&mut File::open(file).map_err(io)?, &mut hasher).map_err(io)?;
     if !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(sha256) {
-        return Err(format!("La descarga de {} no pasa la verificación", engine.name()));
+        return Err(fill(t().check_failed, engine.name()));
     }
 
     let home = engines.root().join(engine.name());
@@ -176,7 +177,7 @@ pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, versi
         if partial.join(engine.exe()).is_file() {
             Ok(())
         } else {
-            Err(format!("El paquete de {} no trae {}", engine.name(), engine.exe()))
+            Err(format!("{}: {}", fill(t().package_without, engine.name()), engine.exe()))
         }
     }) {
         let _ = fs::remove_dir_all(&partial);
@@ -204,12 +205,12 @@ pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, versi
 }
 
 fn extract(engine: Engine, file: &Path, into: &Path) -> Result<(), String> {
-    let bad = |e: &dyn std::fmt::Display| format!("Paquete de {} dañado: {e}", engine.name());
+    let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", fill(t().package_broken, engine.name()));
     let mut zip = zip::ZipArchive::new(File::open(file).map_err(|e| bad(&e))?).map_err(|e| bad(&e))?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| bad(&e))?;
         let Some(name) = entry.enclosed_name() else {
-            return Err(bad(&"contiene rutas fuera de la carpeta"));
+            return Err(bad(&"zip path traversal"));
         };
         if entry.is_dir() {
             continue;

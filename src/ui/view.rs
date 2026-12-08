@@ -7,9 +7,11 @@ use iced::widget::{
 use iced::{Alignment, Color, Element, Length, Theme};
 
 use super::theme::{self, SIGN};
-use super::{Analysis, App, INPUT, Job, Message};
-use crate::config::Session;
+use super::{Analysis, App, INPUT, Job, Message, Update};
+use crate::update::VERSION;
+use crate::config::{Browser, Session};
 use crate::download::{Choice, Error};
+use crate::i18n::{decimal, fill, t};
 use crate::link::Site;
 use crate::probe::{AudioOption, Content, Item, ItemKind, Media, ProbeError};
 
@@ -20,7 +22,7 @@ pub fn view(app: &App) -> View<'_> {
     if let Some(status) = &app.setup {
         let mut line = row![muted(status.clone())].spacing(12).align_y(Alignment::Center);
         if app.setup_failed {
-            line = line.push(action("Reintentar", Message::RetrySetup));
+            line = line.push(action(t().retry, Message::RetrySetup));
         }
         top = top.push(line);
     }
@@ -49,26 +51,49 @@ fn header(app: &App) -> View<'_> {
     let mut line = row![
         image(app.logo.clone()).width(26).height(26),
         text("multidown").font(SIGN).size(23),
+        updater(app),
         space::horizontal()
     ]
     .spacing(9)
     .align_y(Alignment::Center);
     let session = match &app.config.session {
         Session::None => None,
-        Session::Firefox => Some("Sesión de Firefox"),
-        Session::CookiesFile(_) => Some("Sesión de cookies.txt"),
+        Session::Browser(browser) => Some(fill(t().session_of, browser.name())),
+        Session::CookiesFile(_) => Some(fill(t().session_of, "cookies.txt")),
     };
     if let Some(session) = session {
-        line = line.push(muted(session)).push(action("Quitar", Message::ForgetSession));
+        line = line.push(muted(session)).push(action(t().remove, Message::ForgetSession));
         line = line.push(space::horizontal().width(10));
     }
-    line.push(muted(format!("Guardar en {folder}")))
-        .push(action("Cambiar", Message::PickFolder))
+    line.push(muted(fill(t().save_in, folder)))
+        .push(action(t().change, Message::PickFolder))
         .into()
 }
 
+/// El botón de actualizar la aplicación, siempre a la vista.
+fn updater(app: &App) -> View<'_> {
+    let t = t();
+    match &app.release {
+        Update::Idle => action(t.check_updates, Message::CheckUpdate),
+        Update::Checking => muted(t.checking).into(),
+        Update::Current => action(fill(t.up_to_date, VERSION), Message::CheckUpdate),
+        Update::Available(release) => button(text(fill(t.update_to, &release.version)).size(13))
+            .padding([4, 9])
+            .style(theme::main_action)
+            .on_press_maybe(app.jobs.iter().all(|j| j.result.is_some()).then_some(Message::InstallUpdate))
+            .into(),
+        Update::Installing => muted(t.updating).into(),
+        Update::Failed(error) => iced::widget::tooltip(
+            action(t.update_failed, Message::CheckUpdate),
+            container(muted(error.as_str())).padding(8).style(theme::surface),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .into(),
+    }
+}
+
 fn link_field(app: &App) -> View<'_> {
-    let field = text_input("Pega un enlace", &app.input)
+    let field = text_input(t().paste_link, &app.input)
         .id(Id::new(INPUT))
         .on_input(Message::Input)
         .on_paste(Message::Pasted)
@@ -76,7 +101,7 @@ fn link_field(app: &App) -> View<'_> {
         .size(17)
         .padding([13, 14])
         .style(theme::input);
-    let paste = button(text("Pegar").font(SIGN).size(17))
+    let paste = button(text(t().paste).font(SIGN).size(17))
         .padding([13, 22])
         .style(theme::main_action)
         .on_press(Message::GlobalPaste);
@@ -109,10 +134,8 @@ fn pulse_offset(millis: u128) -> u16 {
 fn body(app: &App) -> View<'_> {
     match &app.analysis {
         Analysis::Idle => welcome(),
-        Analysis::Waiting(_) => {
-            muted("Enlace anotado. Empieza en cuanto terminen de instalarse los motores.").into()
-        }
-        Analysis::Loading(link) => text(format!("Analizando {}…", site_name(link.site)))
+        Analysis::Waiting(_) => muted(t().waiting).into(),
+        Analysis::Loading(link) => text(fill(t().analyzing, site_name(link.site)))
             .font(SIGN)
             .size(19)
             .into(),
@@ -122,7 +145,7 @@ fn body(app: &App) -> View<'_> {
                 let mut columns = row![].spacing(18);
                 if !video.is_empty() {
                     let largest = video.iter().filter_map(|v| v.bytes).max();
-                    let mut list = column![heading("Vídeo MP4")].spacing(4);
+                    let mut list = column![heading(t().video)].spacing(4);
                     for v in video {
                         list = list.push(option(
                             app,
@@ -139,7 +162,7 @@ fn body(app: &App) -> View<'_> {
                 let mut side = column![].spacing(4);
                 if !audio.is_empty() {
                     let largest = audio.iter().filter_map(|a| a.bytes).max();
-                    side = side.push(heading("Audio"));
+                    side = side.push(heading(t().audio));
                     for a in audio {
                         side = side.push(option(
                             app,
@@ -153,9 +176,9 @@ fn body(app: &App) -> View<'_> {
                     }
                 }
                 if media.thumbnail.is_some() {
-                    side = side.push(space().height(10)).push(heading("Imagen")).push(option(
+                    side = side.push(space().height(10)).push(heading(t().image)).push(option(
                         app,
-                        "Miniatura".into(),
+                        t().thumbnail.into(),
                         "",
                         "JPG".into(),
                         0,
@@ -178,7 +201,7 @@ fn welcome<'a>() -> View<'a> {
             .style(theme::surface)
     };
     let shortcut = row![
-        text("Copia un enlace y pulsa").font(SIGN).size(22),
+        text(t().copy_and_press).font(SIGN).size(22),
         key("Ctrl"),
         key("V"),
     ]
@@ -227,9 +250,9 @@ fn card<'a>(app: &'a App, site: Site, media: &'a Media) -> View<'a> {
 
 fn gallery<'a>(app: &'a App, site: Site, media: &'a Media, items: &'a [Item]) -> View<'a> {
     let all = if items.len() == 1 {
-        "Descargar".to_owned()
+        t().download.to_owned()
     } else {
-        format!("Descargar las {}", items.len())
+        fill(t().download_all, items.len())
     };
     let pick = |choice| app.can_download().then_some(Message::Pick(choice));
     let everything = button(text(all).font(SIGN).size(17))
@@ -238,8 +261,8 @@ fn gallery<'a>(app: &'a App, site: Site, media: &'a Media, items: &'a [Item]) ->
         .on_press_maybe(pick(Choice::AllItems));
     let tiles = items.iter().map(|item| {
         let kind = match item.kind {
-            ItemKind::Image => "Foto",
-            ItemKind::Video => "Vídeo",
+            ItemKind::Image => t().photo,
+            ItemKind::Video => t().clip,
             ItemKind::Gif => "GIF",
         };
         let picture: View<'a> = match app.previews.get(&item.index) {
@@ -260,7 +283,7 @@ fn gallery<'a>(app: &'a App, site: Site, media: &'a Media, items: &'a [Item]) ->
             .width(156);
         if item.kind == ItemKind::Gif {
             under = under.push(
-                button(text("Como .gif").size(12))
+                button(text(t().as_gif).size(12))
                     .padding([2, 6])
                     .style(theme::quiet)
                     .on_press_maybe(pick(Choice::ItemAsGif(item.index))),
@@ -336,46 +359,59 @@ fn quality(label: &str) -> &'static str {
 }
 
 /// Frase y salidas posibles de cada fallo.
-pub fn explain(error: &ProbeError) -> (&'static str, Vec<(&'static str, Message)>) {
+pub fn explain(error: &ProbeError, browsers: &[Browser]) -> (&'static str, Vec<(String, Message)>) {
+    let t = t();
+    let one = |label: &str, message| vec![(label.to_owned(), message)];
+    // Un botón por navegador instalado, el archivo y volver a probar.
+    let session = || {
+        let mut all: Vec<(String, Message)> = browsers
+            .iter()
+            .map(|b| (fill(t.use_browser, b.name()), Message::UseBrowser(*b)))
+            .collect();
+        all.push((t.pick_cookies.to_owned(), Message::PickCookies));
+        all.push((t.retry.to_owned(), Message::Retry));
+        all
+    };
     match error {
-        ProbeError::NeedsLogin => (
-            "Esta publicación pide iniciar sesión.",
-            vec![
-                ("Usar Firefox", Message::UseFirefox),
-                ("Elegir cookies.txt", Message::PickCookies),
-                ("Reintentar", Message::Retry),
-            ],
-        ),
-        ProbeError::Unsupported => ("Enlace no compatible, o no hay nada que descargar.", vec![]),
-        ProbeError::Offline => ("Sin conexión.", vec![("Reintentar", Message::Retry)]),
-        ProbeError::Outdated => (
-            "El motor está desactualizado.",
-            vec![("Actualizar", Message::UpdateEngines)],
-        ),
-        ProbeError::Playlist => {
-            ("Eso es una lista o un perfil: pega el enlace de una publicación.", vec![])
-        }
-        ProbeError::Engine(_) => {
-            ("No se pudo analizar el enlace.", vec![("Reintentar", Message::Retry)])
-        }
+        ProbeError::NeedsLogin => (t.needs_login, session()),
+        ProbeError::Blocked => (t.blocked, session()),
+        ProbeError::Cookies => (t.cookies, session()),
+        ProbeError::RateLimited => (t.rate_limited, one(t.retry, Message::Retry)),
+        ProbeError::Unsupported => (t.unsupported, vec![]),
+        ProbeError::Offline => (t.offline, one(t.retry, Message::Retry)),
+        ProbeError::Outdated => (t.outdated, one(t.update, Message::UpdateEngines)),
+        ProbeError::Playlist => (t.playlist, vec![]),
+        ProbeError::Engine(_) => (t.failed, one(t.retry, Message::Retry)),
     }
 }
 
 fn failure<'a>(app: &'a App, error: &ProbeError) -> View<'a> {
-    let (sentence, actions) = explain(error);
-    let mut buttons = row![].spacing(6);
-    for (label, message) in actions {
-        buttons = buttons.push(action(label, message));
-    }
+    let (sentence, actions) = explain(error, &app.browsers);
+    let offers_session = actions.iter().any(|a| matches!(a.1, Message::UseBrowser(_)));
+    let mut buttons: Vec<View<'a>> = actions.into_iter().map(|(l, m)| action(l, m)).collect();
     if matches!(&app.analysis, Analysis::Failed { detail, .. } if !detail.is_empty()) {
-        buttons = buttons.push(action("Copiar detalle", Message::CopyDetail));
+        buttons.push(action(t().copy_detail, Message::CopyDetail));
     }
-    let mut all = column![text(sentence).font(SIGN).size(19).style(text::danger), buttons].spacing(12);
+    let mut all = column![
+        text(sentence).font(SIGN).size(19).style(text::danger),
+        row(buttons).spacing(6).wrap()
+    ]
+    .spacing(12);
+    // Solo se nombran los que están en este equipo.
+    let locked: Vec<&str> = app
+        .browsers
+        .iter()
+        .filter(|b| matches!(b, Browser::Chrome | Browser::Edge | Browser::Brave))
+        .map(|b| b.name())
+        .collect();
+    if offers_session && !locked.is_empty() {
+        all = all.push(muted(fill(t().cookies_hint, locked.join(", "))));
+    }
     if let ProbeError::Engine(line) = error {
         all = all.push(muted(line.clone()));
     }
     if app.updating {
-        all = all.push(muted("Actualizando…"));
+        all = all.push(muted(t().updating));
     }
     all.into()
 }
@@ -391,20 +427,20 @@ fn job(job: &Job) -> View<'_> {
             let first = outcome.files[0].clone();
             let mut line = row![name, space::horizontal()];
             if outcome.incomplete {
-                line = line.push(text("Faltan algunas").size(13).style(text::danger));
+                line = line.push(text(t().incomplete).size(13).style(text::danger));
             } else {
-                line = line.push(text("Guardado").font(SIGN).size(14).style(text::success));
+                line = line.push(text(t().saved).font(SIGN).size(14).style(text::success));
             }
             if super::openable(&first) {
-                line = line.push(action("Abrir", Message::Open(first.clone())));
+                line = line.push(action(t().open, Message::Open(first.clone())));
             }
-            line.push(action("Mostrar en carpeta", Message::Reveal(first)))
+            line.push(action(t().reveal, Message::Reveal(first)))
         }
         Some(Err(error)) => {
             let reason = match error {
                 Error::Failed(ProbeError::Engine(line)) => shorten(line, 60),
-                Error::Failed(other) => explain(other).0.to_owned(),
-                Error::Cancelled => "Cancelada".to_owned(),
+                Error::Failed(other) => explain(other, &[]).0.to_owned(),
+                Error::Cancelled => t().cancelled.to_owned(),
             };
             row![name, space::horizontal(), text(reason).size(13).style(text::danger)]
         }
@@ -421,21 +457,21 @@ fn running<'a>(job: &Job, name: Column<'a, Message>) -> View<'a> {
     let fraction = p.total.filter(|t| *t > 0).map_or(0.0, |t| p.done as f32 / t as f32);
     let mut status = Vec::new();
     if p.files > 0 {
-        status.push(format!("{} archivos", p.files));
+        status.push(fill(t().files, p.files));
     }
     if p.total.is_some() {
         status.push(format!("{:.0} %", fraction * 100.0));
     }
-    status.extend(p.speed.map(|s| format!("{:.1} MB/s", s / 1_000_000.0)));
-    status.extend(p.eta.map(|s| format!("quedan {}", clock(s))));
+    status.extend(p.speed.map(|s| decimal(format!("{:.1} MB/s", s / 1_000_000.0))));
+    status.extend(p.eta.map(|s| fill(t().time_left, clock(s))));
     if status.is_empty() {
-        status.push("Empezando…".into());
+        status.push(t().starting.into());
     }
     let line = row![
         name,
         space::horizontal(),
         text(status.join("   ")).size(13),
-        action("Cancelar", Message::Cancel(job.id))
+        action(t().cancel, Message::Cancel(job.id))
     ]
     .spacing(12)
     .align_y(Alignment::Center);
@@ -456,14 +492,14 @@ pub fn describe(choice: Choice, media: &Media) -> String {
             Content::Gallery(_) => "MP4".to_owned(),
         },
         Choice::Audio(kind) => audio_name(kind),
-        Choice::Thumbnail => "Miniatura".to_owned(),
-        Choice::Item(n) => format!("Archivo {n}"),
-        Choice::AllItems => "Todas".to_owned(),
+        Choice::Thumbnail => t().thumbnail.to_owned(),
+        Choice::Item(n) => fill(t().item, n),
+        Choice::AllItems => t().all.to_owned(),
         Choice::ItemAsGif(n) => format!("GIF {n}"),
     }
 }
 
-fn action<'a>(label: &'a str, message: Message) -> View<'a> {
+fn action<'a>(label: impl text::IntoFragment<'a>, message: Message) -> View<'a> {
     button(text(label).size(13))
         .padding([4, 9])
         .style(theme::quiet)
@@ -484,16 +520,16 @@ fn heading<'a>(label: &'a str) -> View<'a> {
 fn audio_name(kind: AudioOption) -> String {
     match kind {
         AudioOption::Mp3(kbps) => format!("MP3 {kbps}"),
-        AudioOption::M4a => "M4A original".to_owned(),
+        AudioOption::M4a => t().original.to_owned(),
     }
 }
 
 fn size(bytes: Option<u64>) -> String {
     match bytes {
         None => "—".to_owned(),
-        Some(b) if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9).replace('.', ","),
+        Some(b) if b >= 1_000_000_000 => decimal(format!("{:.1} GB", b as f64 / 1e9)),
         Some(b) if b >= 10_000_000 => format!("{:.0} MB", b as f64 / 1e6),
-        Some(b) => format!("{:.1} MB", b as f64 / 1e6).replace('.', ","),
+        Some(b) => decimal(format!("{:.1} MB", b as f64 / 1e6)),
     }
 }
 
@@ -531,7 +567,7 @@ fn site_name(site: Site) -> &'static str {
         Site::Tumblr => "Tumblr",
         Site::Snapchat => "Snapchat",
         Site::Threads => "Threads",
-        Site::Other => "enlace",
+        Site::Other => t().the_link,
     }
 }
 

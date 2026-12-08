@@ -12,6 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 use crate::config::Config;
 use crate::engines::process::{self, CancelFlag, RunError};
 use crate::engines::{Engine, Engines};
+use crate::i18n::{fill, t};
 use crate::link::Link;
 use crate::probe::{AudioOption, Backend, ProbeError, error, session_args};
 
@@ -142,7 +143,7 @@ fn safe_name(name: &str) -> String {
     }
     let mut stem = stem[..end].trim().trim_end_matches('.').to_owned();
     if stem.is_empty() {
-        stem = "descarga".to_owned();
+        stem = "download".to_owned();
     }
     let reserved = stem.split('.').next().unwrap_or("").to_ascii_uppercase();
     let numbered = |p: &str| reserved.strip_prefix(p).is_some_and(|n| n.len() == 1 && n != "0" && n.chars().all(|c| c.is_ascii_digit()));
@@ -242,13 +243,13 @@ fn failed(message: impl Into<String>) -> Error {
 }
 
 fn engine(engines: &Engines, engine: Engine) -> Result<PathBuf, Error> {
-    engines.path(engine).ok_or_else(|| failed(format!("Falta {}", engine.name())))
+    engines.path(engine).ok_or_else(|| failed(fill(t().missing, engine.name())))
 }
 
 fn execute(command: Command, cancel: &CancelFlag, on_line: &mut dyn FnMut(&str)) -> Result<process::Output, Error> {
     process::run(command, cancel, None, on_line).map_err(|e| match e {
         RunError::Cancelled => Error::Cancelled,
-        RunError::TimedOut => failed("Tiempo agotado"),
+        RunError::TimedOut => failed(t().timed_out),
         RunError::Spawn(e) => failed(e),
     })
 }
@@ -262,7 +263,7 @@ pub fn run(
     on: &mut dyn FnMut(Progress),
 ) -> Result<Outcome, Error> {
     let dest = &request.config.dest;
-    let work = Workspace::new(dest).map_err(|e| failed(format!("No se puede escribir en la carpeta: {e}")))?;
+    let work = Workspace::new(dest).map_err(|e| failed(fill(t().cannot_write, e)))?;
     let gallery = backend == Backend::Gallery;
     let mut command = process::command(&engine(engines, if gallery { Engine::GalleryDl } else { Engine::YtDlp })?);
     command.args(if gallery {
@@ -287,7 +288,7 @@ pub fn run(
     files_in(&work.0, &mut files);
     files.sort();
     if files.is_empty() {
-        let reason = if output.stderr.trim().is_empty() { "No se descargó ningún archivo" } else { &output.stderr };
+        let reason = if output.stderr.trim().is_empty() { t().nothing_downloaded } else { &output.stderr };
         return Err(Error::Failed(error::classify(reason)));
     }
     if !output.success && !gallery {
@@ -300,7 +301,7 @@ pub fn run(
         .iter()
         .map(|f| move_without_overwrite(f, dest))
         .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|e| failed(format!("No se pudo guardar: {e}")))?;
+        .map_err(|e| failed(fill(t().cannot_save, e)))?;
     Ok(Outcome { files, incomplete: !output.success })
 }
 
@@ -405,7 +406,7 @@ mod tests {
         assert!(!n.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']), "{n}");
         assert!(n.ends_with(".mp4") && n.len() <= 184, "{}", n.len());
         assert_eq!(safe_name("CON.txt"), "_CON.txt");
-        assert_eq!(safe_name("..."), "descarga");
+        assert_eq!(safe_name("..."), "download");
     }
 
     #[test]
