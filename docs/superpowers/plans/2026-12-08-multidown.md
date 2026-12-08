@@ -110,10 +110,10 @@ Las pruebas van en módulos `#[cfg(test)]` junto al código. Cada tarea termina 
 ```rust
 pub struct Media { pub title: String, pub author: Option<String>, pub duration: Option<u32>,
                    pub thumbnail: Option<String>, pub content: Content }
-pub enum Content { Video { video: Vec<VideoOption>, audio: Vec<AudioOption> }, Gallery(Vec<Item>) }
+pub enum Content { Video { video: Vec<VideoOption>, audio: Vec<AudioEntry> }, Gallery(Vec<Item>) }
 pub struct VideoOption { pub height: u32, pub label: String, pub bytes: Option<u64> }
-pub enum AudioOption { Mp3(u32 /* kbps */), M4a }   // fn bytes(&self, ..) en la vista: guardar en AudioEntry
-pub struct AudioEntry { pub kind: AudioOption, pub bytes: Option<u64> }  // `audio: Vec<AudioEntry>`
+pub enum AudioOption { Mp3(u32 /* kbps */), M4a }
+pub struct AudioEntry { pub kind: AudioOption, pub bytes: Option<u64> }
 pub struct Item { pub index: usize /* desde 1 */, pub kind: ItemKind, pub preview: Option<String> }
 pub enum ItemKind { Image, Video, Gif }
 pub enum ProbeError { NeedsLogin, Unsupported, Offline, Outdated, Playlist, Engine(String) }
