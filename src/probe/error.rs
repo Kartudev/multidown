@@ -10,7 +10,7 @@ pub fn classify(stderr: &str) -> ProbeError {
     } else if has(&["getaddrinfo", "failed to resolve", "name resolution", "network is unreachable", "nameresolutionerror"]) {
         ProbeError::Offline
     } else if has(&["login required", "sign in", "log in", "--cookies", "authorizationerror", "authrequired",
-        "authenticationerror", "login page", "private", "nsfw tweet", "age-restricted"]) {
+        "authenticationerror", "login page", "blocked by network security", "private", "nsfw tweet", "age-restricted"]) {
         ProbeError::NeedsLogin
     } else if has(&["unable to extract", "please report this issue", "outdated"]) {
         ProbeError::Outdated
@@ -38,6 +38,7 @@ mod tests {
             ("ERROR: Unsupported URL: https://a", ProbeError::Unsupported),
             ("[Errno 11001] getaddrinfo failed", ProbeError::Offline),
             ("Failed to resolve 'x.com'", ProbeError::Offline),
+            ("AbortExtraction: \"You've been blocked by network security.\"", ProbeError::NeedsLogin),
             ("ERROR: Unable to extract title", ProbeError::Outdated),
         ] {
             assert_eq!(classify(text), expected, "{text}");

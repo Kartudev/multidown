@@ -30,9 +30,9 @@ pub fn parse(json: &str) -> Result<Media, ProbeError> {
             continue;
         }
         let meta = message.as_array().and_then(|m| m.last()).unwrap_or(&Value::Null);
-        title = title.or_else(|| first_text(meta, &["/title", "/content", "/description"]));
+        title = title.or_else(|| first_text(meta, &["/title", "/grid_title", "/content", "/description", "/text"]));
         author = author.or_else(|| {
-            first_text(meta, &["/author/name", "/author/nick", "/username", "/user/name", "/owner", "/author"])
+            first_text(meta, &["/author/name", "/author/nick", "/author/handle", "/username", "/pinner/username", "/user/name", "/owner", "/author"])
         });
         if kind != Some(FILE) {
             continue;
@@ -146,6 +146,13 @@ mod tests {
     fn error_de_login() {
         let j = r#"[[-1,{"error":"AuthorizationError","message":"Login required"}]]"#;
         assert_eq!(parse(j), Err(ProbeError::NeedsLogin));
+    }
+
+    #[test]
+    fn respuesta_real_de_pinterest() {
+        let m = parse(include_str!("../../tests/fixtures/pinterest.json")).unwrap();
+        assert_eq!((m.title.as_str(), m.author.as_deref()), ("Next stop: Pinterest!", Some("alguien")));
+        assert_eq!(items(m).len(), 1);
     }
 
     #[test]

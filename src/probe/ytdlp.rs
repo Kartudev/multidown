@@ -163,6 +163,14 @@ mod tests {
     }
 
     #[test]
+    fn respuesta_real_de_youtube() {
+        let m = parse(include_str!("../../tests/fixtures/youtube.json")).unwrap();
+        let labels: Vec<&str> = video(&m).iter().map(|v| v.label.as_str()).collect();
+        assert_eq!(&labels[..3], ["2160p", "1440p", "1080p"]);
+        assert!(video(&m).iter().all(|v| v.bytes.is_some_and(|b| b > 1_000_000)));
+    }
+
+    #[test]
     fn lista_da_error_playlist() {
         assert_eq!(parse(r#"{"_type":"playlist","title":"x","entries":[]}"#), Err(ProbeError::Playlist));
     }
