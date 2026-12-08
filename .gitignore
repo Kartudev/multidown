@@ -1,3 +1,5 @@
 /target
+/.superpowers
 *.log
 cookies*.txt
+/dist
