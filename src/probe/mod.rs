@@ -150,11 +150,10 @@ fn probe_args(backend: Backend, link: &Link, config: &Config, engines: &Engines)
             .to_vec(),
         Backend::Gallery => ["-j", "--range", "1-50", "--config-ignore"].map(String::from).to_vec(),
     };
-    if backend == Backend::YtDlp {
-        if let Some(deno) = engines.path(Engine::Deno) {
+    if backend == Backend::YtDlp
+        && let Some(deno) = engines.path(Engine::Deno) {
             args.extend(["--js-runtimes".into(), format!("deno:{}", deno.display())]);
         }
-    }
     args.extend(session_args(&config.session));
     args.extend(["--".into(), link.url.clone()]);
     args
@@ -176,7 +175,24 @@ fn worst(a: ProbeError, b: ProbeError) -> ProbeError {
     if weight(&b) > weight(&a) { b } else { a }
 }
 
-pub fn probe(link: &Link, config: &Config, engines: &Engines, cancel: &CancelFlag) -> Result<(Media, Backend), ProbeError> {
+/// El segundo dato de un fallo es el texto original del motor, para copiarlo.
+pub fn probe(
+    link: &Link,
+    config: &Config,
+    engines: &Engines,
+    cancel: &CancelFlag,
+) -> Result<(Media, Backend), (ProbeError, String)> {
+    let mut detail = String::new();
+    attempt(link, config, engines, cancel, &mut detail).map_err(|e| (e, detail))
+}
+
+fn attempt(
+    link: &Link,
+    config: &Config,
+    engines: &Engines,
+    cancel: &CancelFlag,
+    detail: &mut String,
+) -> Result<(Media, Backend), ProbeError> {
     if is_collection(link) {
         return Err(ProbeError::Playlist);
     }
@@ -209,6 +225,10 @@ pub fn probe(link: &Link, config: &Config, engines: &Engines, cancel: &CancelFla
             }
             Err(RunError::Spawn(e)) => return Err(ProbeError::Engine(e)),
         };
+        detail.push_str(&format!("[{}] {}\n{}", engine.name(), link.url, output.stderr));
+        if backend == Backend::Gallery && json.contains("\"error\"") {
+            detail.push_str(&json);
+        }
         let parsed = match backend {
             Backend::YtDlp if !output.success => Err(error::classify(&output.stderr)),
             Backend::YtDlp => ytdlp::parse(&json),

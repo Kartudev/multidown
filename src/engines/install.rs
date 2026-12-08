@@ -56,12 +56,14 @@ struct Release {
     sums_url: String,
 }
 
+fn fetch_text(url: &str) -> Result<String, String> {
+    let response = agent().get(url).call().map_err(|e| e.to_string())?;
+    response.into_string().map_err(|e| e.to_string())
+}
+
 fn latest(engine: Engine) -> Result<Release, String> {
     let source = source(engine);
-    let text = agent()
-        .get(source.release)
-        .call()
-        .and_then(|r| Ok(r.into_string()?))
+    let text = fetch_text(source.release)
         .map_err(|e| format!("No se pudo consultar {}: {e}", engine.name()))?;
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let url = |name: &str| {
@@ -94,11 +96,7 @@ fn install_release(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
     let fail = |e: String| format!("No se pudo descargar {}: {e}", engine.name());
-    let sums = agent()
-        .get(&release.sums_url)
-        .call()
-        .and_then(|r| Ok(r.into_string()?))
-        .map_err(|e| fail(e.to_string()))?;
+    let sums = fetch_text(&release.sums_url).map_err(fail)?;
     let expected = find_sum(&sums, source(engine).asset)
         .ok_or_else(|| fail("no hay suma de verificación publicada".into()))?;
 
@@ -181,12 +179,15 @@ pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, versi
         .map(|n| if n == 1 { version.to_owned() } else { format!("{version}-{n}") })
         .find(|n| !home.join(n).exists() || fs::remove_dir_all(home.join(n)).is_ok())
         .expect("siempre hay un nombre libre");
+    let previous = engines.version(engine);
     fs::rename(&partial, home.join(&name)).map_err(io)?;
     let pointer = home.join("current.new");
     fs::write(&pointer, &name).map_err(io)?;
     fs::rename(&pointer, home.join("current")).map_err(io)?;
     for entry in fs::read_dir(&home).into_iter().flatten().flatten() {
-        if entry.path().is_dir() && entry.file_name() != name.as_str() {
+        // La anterior se queda: puede haber una descarga usándola.
+        let keep = |v: &str| v == name || previous.as_deref() == Some(v);
+        if entry.path().is_dir() && !keep(&entry.file_name().to_string_lossy()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -296,6 +297,19 @@ mod tests {
         place(&engines, Engine::GalleryDl, &d.join("g.exe"), &sum(b"MZ").to_uppercase(), "v1").unwrap();
         assert!(engines.path(Engine::GalleryDl).unwrap().is_file());
         assert_eq!(engines.version(Engine::GalleryDl).as_deref(), Some("v1"));
+    }
+
+    #[test]
+    fn actualizar_conserva_la_version_anterior() {
+        let d = tmp("anterior");
+        let engines = Engines::new(d.join("bin"));
+        std::fs::write(d.join("g.exe"), b"MZ").unwrap();
+        for v in ["v1", "v2", "v3"] {
+            place(&engines, Engine::GalleryDl, &d.join("g.exe"), &sum(b"MZ"), v).unwrap();
+        }
+        // Una descarga en marcha puede seguir usando la anterior.
+        assert!(d.join("bin/gallery-dl/v2").is_dir());
+        assert!(!d.join("bin/gallery-dl/v1").exists());
     }
 
     #[test]
