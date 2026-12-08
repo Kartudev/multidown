@@ -2,6 +2,10 @@
 
 Pega un enlace y descarga el vídeo, el audio o las imágenes. App de escritorio para Windows escrita en Rust.
 
+## Descargar
+
+Baja `multidown.exe` de la [última publicación](https://github.com/Kartudev/multidown/releases/latest). Es portable, no hay que instalar nada. Como no está firmado, Windows puede avisar la primera vez: «Más información» → «Ejecutar de todas formas».
+
 ## Uso
 
 1. Abre `multidown.exe`. Si tienes un enlace copiado, se analiza solo; si no, pégalo con Ctrl+V.
