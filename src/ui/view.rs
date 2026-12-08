@@ -1,12 +1,12 @@
 //! Una sola pantalla: enlace, opciones y descargas.
 
 use iced::widget::{
-    Column, Id, button, column, container, image, progress_bar, row, rule, scrollable, space, text,
+    Column, Id, button, column, container, image, progress_bar, row, scrollable, space, stack, text,
     text_input,
 };
-use iced::{Alignment, Element, Length, Theme};
+use iced::{Alignment, Color, Element, Length, Theme};
 
-use super::theme::{self, BOLD, MONO};
+use super::theme::{self, SIGN};
 use super::{Analysis, App, INPUT, Job, Message};
 use crate::config::Session;
 use crate::download::{Choice, Error};
@@ -16,21 +16,28 @@ use crate::probe::{AudioOption, Content, Item, ItemKind, Media, ProbeError};
 type View<'a> = Element<'a, Message>;
 
 pub fn view(app: &App) -> View<'_> {
-    let mut page = column![header(app), link_field(app)].spacing(14);
+    let mut top = column![header(app), column![link_field(app), pulse(app)].spacing(4)].spacing(16);
     if let Some(status) = &app.setup {
         let mut line = row![muted(status.clone())].spacing(12).align_y(Alignment::Center);
         if app.setup_failed {
             line = line.push(action("Reintentar", Message::RetrySetup));
         }
-        page = page.push(line);
+        top = top.push(line);
     }
-    page = page.push(scrollable(body(app)).height(Length::Fill).spacing(6));
+    let mut page = column![
+        container(top).padding([0, 24]),
+        scrollable(container(body(app)).padding([14, 24]))
+            .height(Length::Fill)
+            .spacing(2),
+    ]
+    .padding([18, 0]);
     if !app.jobs.is_empty() {
         let list = Column::with_children(app.jobs.iter().map(job)).spacing(8);
-        page = page.push(rule::horizontal(1));
-        page = page.push(container(scrollable(list).spacing(6)).max_height(170.0));
+        page = page.push(
+            container(container(scrollable(list).spacing(6)).max_height(170.0)).padding([0, 24]),
+        );
     }
-    container(page).padding(20).width(Length::Fill).height(Length::Fill).into()
+    page.into()
 }
 
 fn header(app: &App) -> View<'_> {
@@ -39,72 +46,124 @@ fn header(app: &App) -> View<'_> {
         .dest
         .file_name()
         .map_or_else(|| app.config.dest.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let mut line = row![text("multidown").font(BOLD).size(20), space::horizontal()]
-        .spacing(10)
-        .align_y(Alignment::Center);
+    let mut line = row![
+        image(app.logo.clone()).width(26).height(26),
+        text("multidown").font(SIGN).size(23),
+        space::horizontal()
+    ]
+    .spacing(9)
+    .align_y(Alignment::Center);
     let session = match &app.config.session {
         Session::None => None,
-        Session::Firefox => Some("Sesión: Firefox"),
-        Session::CookiesFile(_) => Some("Sesión: cookies.txt"),
+        Session::Firefox => Some("Sesión de Firefox"),
+        Session::CookiesFile(_) => Some("Sesión de cookies.txt"),
     };
     if let Some(session) = session {
-        line = line.push(muted(session)).push(action("quitar", Message::ForgetSession));
-        line = line.push(space::horizontal().width(8));
+        line = line.push(muted(session)).push(action("Quitar", Message::ForgetSession));
+        line = line.push(space::horizontal().width(10));
     }
     line.push(muted(format!("Guardar en {folder}")))
-        .push(action("cambiar", Message::PickFolder))
+        .push(action("Cambiar", Message::PickFolder))
         .into()
 }
 
 fn link_field(app: &App) -> View<'_> {
-    text_input("Pega un enlace", &app.input)
+    let field = text_input("Pega un enlace", &app.input)
         .id(Id::new(INPUT))
         .on_input(Message::Input)
         .on_paste(Message::Pasted)
         .on_submit(Message::Submit)
-        .size(18)
-        .padding(12)
-        .style(theme::input)
-        .into()
+        .size(17)
+        .padding([13, 14])
+        .style(theme::input);
+    let paste = button(text("Pegar").font(SIGN).size(17))
+        .padding([13, 22])
+        .style(theme::main_action)
+        .on_press(Message::GlobalPaste);
+    row![field, paste].spacing(8).align_y(Alignment::Center).into()
+}
+
+/// Tramo que recorre la línea mientras se analiza. Quieta, no ocupa CPU.
+fn pulse(app: &App) -> View<'_> {
+    let Some(since) = app.loading_since.filter(|_| matches!(app.analysis, Analysis::Loading(_))) else {
+        return space().height(3).into();
+    };
+    let before = pulse_offset(since.elapsed().as_millis());
+    row![
+        space().width(Length::FillPortion(before)),
+        container(space())
+            .width(Length::FillPortion(240))
+            .height(3)
+            .style(|theme: &Theme| theme::fill(theme.palette().primary)),
+        space().width(Length::FillPortion(1000 - 240 - before)),
+    ]
+    .into()
+}
+
+/// Milésimas a la izquierda del tramo.
+fn pulse_offset(millis: u128) -> u16 {
+    // En u32: 1099 × 758 no cabe en u16.
+    1 + ((millis % 1100) as u32 * 758 / 1100) as u16
 }
 
 fn body(app: &App) -> View<'_> {
     match &app.analysis {
-        Analysis::Idle => muted(
-            "Ctrl+V en cualquier sitio. YouTube, X, Instagram, TikTok, Facebook, Reddit, Pinterest y más.",
-        )
-        .into(),
+        Analysis::Idle => welcome(),
         Analysis::Waiting(_) => {
             muted("Enlace anotado. Empieza en cuanto terminen de instalarse los motores.").into()
         }
-        Analysis::Loading(link) => {
-            text(format!("Analizando {}…", site_name(link.site))).size(16).into()
-        }
+        Analysis::Loading(link) => text(format!("Analizando {}…", site_name(link.site)))
+            .font(SIGN)
+            .size(19)
+            .into(),
         Analysis::Failed { error, .. } => failure(app, error),
         Analysis::Done { link, media, .. } => match &media.content {
             Content::Video { video, audio } => {
-                let mut columns = row![].spacing(22);
+                let mut columns = row![].spacing(18);
                 if !video.is_empty() {
-                    let mut list = column![heading("VÍDEO MP4")].spacing(2);
+                    let largest = video.iter().filter_map(|v| v.bytes).max();
+                    let mut list = column![heading("Vídeo MP4")].spacing(4);
                     for v in video {
-                        let choice = Choice::Video(v.height);
-                        list = list.push(option(app, v.label.clone(), size(v.bytes), choice));
+                        list = list.push(option(
+                            app,
+                            v.label.clone(),
+                            quality(&v.label),
+                            size(v.bytes),
+                            share(v.bytes, largest),
+                            |theme| theme.palette().primary,
+                            Choice::Video(v.height),
+                        ));
                     }
                     columns = columns.push(list.width(Length::Fill));
                 }
+                let mut side = column![].spacing(4);
                 if !audio.is_empty() {
-                    let mut list = column![heading("AUDIO")].spacing(2);
+                    let largest = audio.iter().filter_map(|a| a.bytes).max();
+                    side = side.push(heading("Audio"));
                     for a in audio {
-                        let choice = Choice::Audio(a.kind);
-                        list = list.push(option(app, audio_name(a.kind), size(a.bytes), choice));
+                        side = side.push(option(
+                            app,
+                            audio_name(a.kind),
+                            "",
+                            size(a.bytes),
+                            share(a.bytes, largest),
+                            |theme| theme.palette().success,
+                            Choice::Audio(a.kind),
+                        ));
                     }
-                    columns = columns.push(list.width(Length::Fill));
                 }
                 if media.thumbnail.is_some() {
-                    let thumbnail = option(app, "Miniatura".into(), "JPG".into(), Choice::Thumbnail);
-                    let list = column![heading("OTROS"), thumbnail].spacing(2);
-                    columns = columns.push(list.width(Length::Fill));
+                    side = side.push(space().height(10)).push(heading("Imagen")).push(option(
+                        app,
+                        "Miniatura".into(),
+                        "",
+                        "JPG".into(),
+                        0,
+                        |theme| theme.palette().primary,
+                        Choice::Thumbnail,
+                    ));
                 }
+                columns = columns.push(side.width(Length::Fill));
                 column![card(app, link.site, media), columns].spacing(18).into()
             }
             Content::Gallery(items) => gallery(app, link.site, media, items),
@@ -112,83 +171,168 @@ fn body(app: &App) -> View<'_> {
     }
 }
 
-fn card<'a>(app: &'a App, site: Site, media: &'a Media) -> View<'a> {
-    let mut facts = vec![site_name(site).to_owned()];
-    facts.extend(media.author.clone());
-    facts.extend(media.duration.map(clock));
-    let about = column![text(&media.title).font(BOLD).size(17), muted(facts.join("  ·  "))]
-        .spacing(4)
-        .width(Length::Fill);
-    let mut line = row![].spacing(14);
-    if let Some(handle) = app.previews.get(&0) {
-        line = line.push(image(handle).width(160).height(90));
+fn welcome<'a>() -> View<'a> {
+    let key = |label: &'a str| {
+        container(text(label).font(SIGN).size(22))
+            .padding([6, 14])
+            .style(theme::surface)
+    };
+    let shortcut = row![
+        text("Copia un enlace y pulsa").font(SIGN).size(22),
+        key("Ctrl"),
+        key("V"),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let sites = [
+        "YouTube", "X", "Instagram", "TikTok", "Facebook", "Reddit", "Pinterest", "Twitch",
+        "SoundCloud", "Bluesky", "LinkedIn", "Vimeo",
+    ];
+    let chips = sites.map(|name| {
+        container(muted(name)).padding([4, 10]).style(theme::surface).into()
+    });
+    column![shortcut, row(chips).spacing(6).wrap()]
+        .spacing(22)
+        .padding([28, 0])
+        .into()
+}
+
+/// Título y, debajo, de dónde viene.
+fn about<'a>(site: Site, media: &'a Media) -> Column<'a, Message> {
+    let mut facts = row![
+        container(text(site_name(site)).font(SIGN).size(13))
+            .padding([2, 8])
+            .style(theme::surface)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if let Some(author) = &media.author {
+        facts = facts.push(muted(author.as_str()));
     }
-    line.push(about).into()
+    if let Some(duration) = media.duration {
+        facts = facts.push(muted(clock(duration)));
+    }
+    column![text(&media.title).font(SIGN).size(20), facts]
+        .spacing(8)
+        .width(Length::Fill)
+}
+
+fn card<'a>(app: &'a App, site: Site, media: &'a Media) -> View<'a> {
+    let mut line = row![].spacing(16);
+    if let Some(handle) = app.previews.get(&0) {
+        line = line.push(image(handle).width(192).height(108).border_radius(8.0));
+    }
+    line.push(about(site, media)).into()
 }
 
 fn gallery<'a>(app: &'a App, site: Site, media: &'a Media, items: &'a [Item]) -> View<'a> {
     let all = if items.len() == 1 {
         "Descargar".to_owned()
     } else {
-        format!("Todas ({})", items.len())
+        format!("Descargar las {}", items.len())
     };
-    let by = match &media.author {
-        Some(author) => format!("{}  ·  {author}", site_name(site)),
-        None => site_name(site).to_owned(),
-    };
-    let title = column![text(&media.title).font(BOLD).size(17), muted(by)]
-        .spacing(4)
-        .width(Length::Fill);
     let pick = |choice| app.can_download().then_some(Message::Pick(choice));
-    let everything = button(text(all).font(BOLD))
-        .padding([8, 16])
-        .style(theme::outline)
+    let everything = button(text(all).font(SIGN).size(17))
+        .padding([11, 20])
+        .style(theme::main_action)
         .on_press_maybe(pick(Choice::AllItems));
     let tiles = items.iter().map(|item| {
         let kind = match item.kind {
-            ItemKind::Image => "foto",
-            ItemKind::Video => "vídeo",
-            ItemKind::Gif => "gif",
+            ItemKind::Image => "Foto",
+            ItemKind::Video => "Vídeo",
+            ItemKind::Gif => "GIF",
         };
         let picture: View<'a> = match app.previews.get(&item.index) {
-            Some(handle) => image(handle).width(150).height(130).into(),
-            None => container(muted(kind))
+            Some(handle) => image(handle).width(150).height(130).border_radius(6.0).into(),
+            None => container(text(kind).font(SIGN).size(20))
                 .center_x(150)
                 .center_y(130)
-                .style(theme::frame)
+                .style(theme::surface)
                 .into(),
         };
         let save = button(picture)
             .padding(3)
-            .style(theme::outline)
+            .style(theme::tile)
             .on_press_maybe(pick(Choice::Item(item.index)));
-        let mut under = row![muted(format!("{} · {kind}", item.index)), space::horizontal()]
+        let mut under = row![muted(format!("{kind} {}", item.index)), space::horizontal()]
             .align_y(Alignment::Center)
+            .padding([0, 3])
             .width(156);
         if item.kind == ItemKind::Gif {
             under = under.push(
-                button(text("como .gif").size(12))
+                button(text("Como .gif").size(12))
                     .padding([2, 6])
-                    .style(theme::outline)
+                    .style(theme::quiet)
                     .on_press_maybe(pick(Choice::ItemAsGif(item.index))),
             );
         }
         column![save, under].spacing(4).into()
     });
-    column![row![title, everything].spacing(14), row(tiles).spacing(10).wrap()]
-        .spacing(16)
+    column![
+        row![about(site, media), everything].spacing(14),
+        row(tiles).spacing(8).wrap()
+    ]
+    .spacing(16)
+    .into()
+}
+
+/// Una calidad. La barra del fondo dice cuánto pesa frente a la mayor.
+fn option<'a>(
+    app: &App,
+    name: String,
+    note: &'a str,
+    detail: String,
+    share: u16,
+    color: fn(&Theme) -> Color,
+    choice: Choice,
+) -> View<'a> {
+    let line = row![
+        text(name).font(SIGN).size(17),
+        text(note).size(12),
+        space::horizontal(),
+        text(detail).size(13)
+    ]
+    .spacing(8)
+    .padding([8, 12])
+    .align_y(Alignment::Center);
+    let mut layers = stack![line];
+    if share > 0 {
+        let bar = row![
+            container(space())
+                .width(Length::FillPortion(share))
+                .height(Length::Fill)
+                .style(move |theme: &Theme| theme::weight(color(theme))),
+            space().width(Length::FillPortion(1001 - share)),
+        ];
+        layers = layers.push_under(bar);
+    }
+    button(layers)
+        .width(Length::Fill)
+        .padding(0)
+        .style(theme::block)
+        .on_press_maybe(app.can_download().then_some(Message::Pick(choice)))
         .into()
 }
 
-fn option<'a>(app: &App, name: String, detail: String, choice: Choice) -> View<'a> {
-    let line = row![text(name).size(15), space::horizontal(), text(detail).font(MONO).size(13)]
-        .align_y(Alignment::Center);
-    button(line)
-        .width(Length::Fill)
-        .padding([7, 8])
-        .style(theme::option)
-        .on_press_maybe(app.can_download().then_some(Message::Pick(choice)))
-        .into()
+/// Ancho de la barra en milésimas. Raíz cuadrada para que las pequeñas se vean.
+fn share(bytes: Option<u64>, largest: Option<u64>) -> u16 {
+    match (bytes, largest) {
+        (Some(bytes), Some(largest)) if largest > 0 => {
+            ((bytes as f64 / largest as f64).sqrt() * 1000.0).clamp(1.0, 1000.0) as u16
+        }
+        _ => 0,
+    }
+}
+
+fn quality(label: &str) -> &'static str {
+    match label {
+        "4320p" => "8K",
+        "2160p" => "4K",
+        "1440p" => "2K",
+        "1080p" => "Full HD",
+        "720p" => "HD",
+        _ => "",
+    }
 }
 
 /// Frase y salidas posibles de cada fallo.
@@ -219,14 +363,14 @@ pub fn explain(error: &ProbeError) -> (&'static str, Vec<(&'static str, Message)
 
 fn failure<'a>(app: &'a App, error: &ProbeError) -> View<'a> {
     let (sentence, actions) = explain(error);
-    let mut buttons = row![].spacing(10);
+    let mut buttons = row![].spacing(6);
     for (label, message) in actions {
         buttons = buttons.push(action(label, message));
     }
     if matches!(&app.analysis, Analysis::Failed { detail, .. } if !detail.is_empty()) {
         buttons = buttons.push(action("Copiar detalle", Message::CopyDetail));
     }
-    let mut all = column![text(sentence).size(17).style(text::danger), buttons].spacing(12);
+    let mut all = column![text(sentence).font(SIGN).size(19).style(text::danger), buttons].spacing(12);
     if let ProbeError::Engine(line) = error {
         all = all.push(muted(line.clone()));
     }
@@ -237,14 +381,19 @@ fn failure<'a>(app: &'a App, error: &ProbeError) -> View<'a> {
 }
 
 fn job(job: &Job) -> View<'_> {
-    let name = text(format!("{}  —  {}", job.what, shorten(&job.title, 48))).size(13);
+    let name = column![
+        text(shorten(&job.title, 52)).size(13),
+        muted(job.what.clone())
+    ];
     let line = match &job.result {
         None => return running(job, name),
         Some(Ok(outcome)) => {
             let first = outcome.files[0].clone();
             let mut line = row![name, space::horizontal()];
             if outcome.incomplete {
-                line = line.push(text("faltan algunas").size(13).style(text::danger));
+                line = line.push(text("Faltan algunas").size(13).style(text::danger));
+            } else {
+                line = line.push(text("Guardado").font(SIGN).size(14).style(text::success));
             }
             if super::openable(&first) {
                 line = line.push(action("Abrir", Message::Open(first.clone())));
@@ -260,13 +409,14 @@ fn job(job: &Job) -> View<'_> {
             row![name, space::horizontal(), text(reason).size(13).style(text::danger)]
         }
     };
-    line.push(action("×", Message::Dismiss(job.id)))
+    let line = line
+        .push(action("×", Message::Dismiss(job.id)))
         .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+        .align_y(Alignment::Center);
+    container(line).padding([8, 12]).style(theme::surface).into()
 }
 
-fn running<'a>(job: &Job, name: iced::widget::Text<'a>) -> View<'a> {
+fn running<'a>(job: &Job, name: Column<'a, Message>) -> View<'a> {
     let p = job.progress;
     let fraction = p.total.filter(|t| *t > 0).map_or(0.0, |t| p.done as f32 / t as f32);
     let mut status = Vec::new();
@@ -277,19 +427,23 @@ fn running<'a>(job: &Job, name: iced::widget::Text<'a>) -> View<'a> {
         status.push(format!("{:.0} %", fraction * 100.0));
     }
     status.extend(p.speed.map(|s| format!("{:.1} MB/s", s / 1_000_000.0)));
-    status.extend(p.eta.map(clock));
+    status.extend(p.eta.map(|s| format!("quedan {}", clock(s))));
     if status.is_empty() {
         status.push("Empezando…".into());
     }
     let line = row![
         name,
         space::horizontal(),
-        text(status.join("  ")).font(MONO).size(12),
-        action("cancelar", Message::Cancel(job.id))
+        text(status.join("   ")).size(13),
+        action("Cancelar", Message::Cancel(job.id))
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center);
-    column![line, progress_bar(0.0..=1.0, fraction).girth(4)].spacing(4).into()
+    let bar = progress_bar(0.0..=1.0, fraction).girth(6).style(theme::progress);
+    container(column![line, bar].spacing(6))
+        .padding([8, 12])
+        .style(theme::surface)
+        .into()
 }
 
 pub fn describe(choice: Choice, media: &Media) -> String {
@@ -311,8 +465,8 @@ pub fn describe(choice: Choice, media: &Media) -> String {
 
 fn action<'a>(label: &'a str, message: Message) -> View<'a> {
     button(text(label).size(13))
-        .padding([3, 10])
-        .style(theme::outline)
+        .padding([4, 9])
+        .style(theme::quiet)
         .on_press(message)
         .into()
 }
@@ -320,13 +474,11 @@ fn action<'a>(label: &'a str, message: Message) -> View<'a> {
 fn muted<'a>(content: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     text(content)
         .size(13)
-        .style(|theme: &Theme| text::Style { color: Some(theme::faded(theme, 0.65)) })
+        .style(|theme: &Theme| text::Style { color: Some(theme::faded(theme, 0.66)) })
 }
 
 fn heading<'a>(label: &'a str) -> View<'a> {
-    column![text(label).font(BOLD).size(12).style(text::primary), rule::horizontal(1)]
-        .spacing(4)
-        .into()
+    container(text(label).font(SIGN).size(15)).padding([0, 2]).into()
 }
 
 fn audio_name(kind: AudioOption) -> String {
@@ -380,5 +532,26 @@ fn site_name(site: Site) -> &'static str {
         Site::Snapchat => "Snapchat",
         Site::Threads => "Threads",
         Site::Other => "enlace",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn la_animacion_no_se_sale_de_la_linea() {
+        for millis in 0..2500 {
+            let before = pulse_offset(millis);
+            assert!((1..=759).contains(&before), "{millis}: {before}");
+        }
+    }
+
+    #[test]
+    fn la_barra_de_peso_va_de_nada_a_todo() {
+        assert_eq!(share(Some(100), Some(100)), 1000);
+        assert_eq!(share(Some(25), Some(100)), 500);
+        assert_eq!(share(Some(0), Some(100)), 1);
+        assert_eq!(share(None, Some(100)), 0);
     }
 }

@@ -52,6 +52,8 @@ pub enum Message {
     UpdateEngines,
     Updated(Result<(), String>),
     SystemTheme(iced::theme::Mode),
+    /// Un fotograma de la animación de espera.
+    Tick,
     CloseRequested(window::Id),
     Quit(window::Id),
 }
@@ -106,6 +108,8 @@ pub struct App {
     pub jobs: Vec<Job>,
     next_job: u64,
     pub dark: bool,
+    pub logo: image::Handle,
+    pub loading_since: Option<Instant>,
     closing: bool,
     start: Instant,
     drawn: bool,
@@ -135,6 +139,7 @@ pub fn run(start: Instant) -> iced::Result {
         size: Size::new(760.0, 600.0),
         min_size: Some(Size::new(620.0, 420.0)),
         exit_on_close_request: false,
+        icon: window::icon::from_rgba(logo(), LOGO, LOGO).ok(),
         ..Default::default()
     })
     .run()
@@ -171,6 +176,8 @@ impl App {
             jobs: Vec::new(),
             next_job: 0,
             dark: false,
+            logo: image::Handle::from_rgba(LOGO, LOGO, logo()),
+            loading_since: None,
             closing: false,
             start,
             drawn: false,
@@ -317,6 +324,7 @@ impl App {
                 });
             }
             Message::Quit(_) => return iced::exit(),
+            Message::Tick => {}
         }
         Task::none()
     }
@@ -431,6 +439,7 @@ impl App {
             return select;
         }
         self.analysis = Analysis::Loading(link.clone());
+        self.loading_since = Some(Instant::now());
         let (seq, cancel) = (self.seq, self.cancel.clone());
         let (config, engines) = (self.config.clone(), self.engines.clone());
         let probe = background(move |tx| {
@@ -523,6 +532,9 @@ impl App {
             window::close_requests().map(Message::CloseRequested),
             iced::system::theme_changes().map(Message::SystemTheme),
         ];
+        if matches!(self.analysis, Analysis::Loading(_)) {
+            all.push(window::frames().map(|_| Message::Tick));
+        }
         if !self.drawn {
             all.push(window::frames().map(|_| Message::FirstFrame));
         }
@@ -544,6 +556,29 @@ impl App {
     fn ready_to_quit(&self) -> bool {
         self.closing && self.jobs.iter().all(|j| j.result.is_some())
     }
+}
+
+const LOGO: u32 = 64;
+
+/// El icono se dibuja aquí: cuadrado cobalto con una flecha hacia una bandeja.
+fn logo() -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((LOGO * LOGO * 4) as usize);
+    for y in 0..LOGO as i32 {
+        for x in 0..LOGO as i32 {
+            // Distancia a las esquinas redondeadas.
+            let corner = |v: i32| (14 - v).max(v - (LOGO as i32 - 15)).max(0);
+            let inside = corner(x).pow(2) + corner(y).pow(2) <= 14 * 14;
+            let stem = (27..37).contains(&x) && (12..31).contains(&y);
+            let head = (29..45).contains(&y) && (x * 2 - 63).abs() <= (45 - y) * 2;
+            let tray = (15..49).contains(&x) && (48..54).contains(&y);
+            pixels.extend_from_slice(&match (inside, stem || head || tray) {
+                (false, _) => [0, 0, 0, 0],
+                (true, true) => [255, 255, 255, 255],
+                (true, false) => [43, 68, 217, 255],
+            });
+        }
+    }
+    pixels
 }
 
 /// Ctrl+V fuera del campo; dentro lo gestiona el propio campo.
