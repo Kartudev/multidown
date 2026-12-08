@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -85,9 +86,13 @@ fn latest(engine: Engine) -> Result<Release, String> {
 }
 
 pub fn install(engines: &Engines, engine: Engine, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let release = latest(engine)?;
     install_release(engines, engine, &release, progress)
 }
+
+/// Una instalación cada vez: la manual y la diaria comparten carpetas.
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 fn install_release(
     engines: &Engines,
@@ -136,6 +141,8 @@ pub fn update_if_stale(engines: &Engines, now: SystemTime) -> Result<(), String>
 }
 
 pub fn update(engines: &Engines) -> Result<(), String> {
+    // La versión se mira con el cerrojo puesto: quien llega segundo ya la ve.
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     for engine in [Engine::YtDlp, Engine::GalleryDl] {
         let release = latest(engine)?;
         if engines.version(engine).as_deref() != Some(release.version.as_str()) {
@@ -147,6 +154,8 @@ pub fn update(engines: &Engines) -> Result<(), String> {
 
 /// Instala un archivo ya descargado, solo si su suma coincide.
 pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, version: &str) -> Result<(), String> {
+    static PLACING: Mutex<()> = Mutex::new(());
+    let _one = PLACING.lock().unwrap_or_else(|e| e.into_inner());
     let io = |e: std::io::Error| format!("No se pudo instalar {}: {e}", engine.name());
     let mut hasher = Sha256::new();
     std::io::copy(&mut File::open(file).map_err(io)?, &mut hasher).map_err(io)?;
@@ -310,6 +319,23 @@ mod tests {
         // Una descarga en marcha puede seguir usando la anterior.
         assert!(d.join("bin/gallery-dl/v2").is_dir());
         assert!(!d.join("bin/gallery-dl/v1").exists());
+    }
+
+    #[test]
+    fn dos_instalaciones_a_la_vez_no_se_pisan() {
+        let d = tmp("carrera");
+        let engines = Engines::new(d.join("bin"));
+        std::fs::write(d.join("g.exe"), vec![0u8; 2_000_000]).unwrap();
+        let expected = sum(&vec![0u8; 2_000_000]);
+        std::thread::scope(|s| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| place(&engines, Engine::GalleryDl, &d.join("g.exe"), &expected, "v1")))
+                .collect();
+            for t in threads {
+                t.join().unwrap().unwrap();
+            }
+        });
+        assert!(engines.path(Engine::GalleryDl).is_some());
     }
 
     #[test]

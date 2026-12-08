@@ -3,3 +3,4 @@
 /.cargo
 *.log
 cookies*.txt
+/dist

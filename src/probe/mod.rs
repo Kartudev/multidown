@@ -117,21 +117,32 @@ pub fn is_collection(link: &Link) -> bool {
     let path = path_of(&link.url);
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     let any = |names: &[&str]| parts.iter().any(|p| names.contains(p));
+    // Cierto si alguno de esos tramos va seguido de un identificador.
+    let with_id = |names: &[&str]| parts.windows(2).any(|w| names.contains(&w[0]));
+    let numeric = |p: &&str| p.chars().all(|c| c.is_ascii_digit());
     match link.site {
         Site::YouTube => parts.first().is_some_and(|p| {
             matches!(*p, "playlist" | "channel" | "c" | "user" | "feed") || p.starts_with('@')
         }),
-        Site::X => !any(&["status", "i"]),
-        Site::Instagram => !any(&["p", "reel", "reels", "tv", "stories", "share", "s"]),
+        Site::X => !with_id(&["status"]),
+        Site::Instagram => !match parts.as_slice() {
+            ["share" | "s" | "reels", _, ..] => true,
+            ["stories", _, _, ..] => true,
+            _ => with_id(&["p", "reel", "tv"]),
+        },
         // Los enlaces cortos (vm., vt., /t/) apuntan siempre a una publicación.
-        Site::TikTok => {
-            parts.len() == 1 && parts[0].starts_with('@')
-        }
-        Site::Reddit => {
-            host.ends_with("reddit.com") && !any(&["comments", "s", "gallery"])
-        }
+        Site::TikTok => parts.len() == 1 && parts[0].starts_with('@'),
+        Site::Reddit => host.ends_with("reddit.com") && !any(&["comments", "s", "gallery"]),
         Site::Pinterest => !host.ends_with("pin.it") && !any(&["pin"]),
         Site::Bluesky => !any(&["post"]),
+        // blog.tumblr.com/post/ID o tumblr.com/blog/ID
+        Site::Tumblr => !(with_id(&["post"]) || parts.get(1).is_some_and(numeric)),
+        Site::Facebook => {
+            !host.ends_with("fb.watch")
+                && !any(&["videos", "reel", "watch", "share", "photo", "photos", "posts", "story.php",
+                    "permalink.php", "photo.php"])
+        }
+        Site::Snapchat => !with_id(&["spotlight"]),
         _ => false,
     }
 }
@@ -321,6 +332,14 @@ mod tests {
             "https://www.reddit.com/r/EarthPorn/top/",
             "https://www.pinterest.com/alguien/tablon/",
             "https://bsky.app/profile/bsky.app",
+            "https://x.com/i/lists/123",
+            "https://www.instagram.com/nasa/reels/",
+            "https://www.instagram.com/stories/nasa/",
+            "https://staff.tumblr.com/",
+            "https://staff.tumblr.com/tagged/a",
+            "https://www.tumblr.com/staff",
+            "https://www.facebook.com/nasa",
+            "https://www.snapchat.com/add/alguien",
         ] {
             assert!(is_collection(&parse(url).unwrap()), "{url}");
         }
@@ -337,6 +356,17 @@ mod tests {
             "https://v.redd.it/a",
             "https://pin.it/a",
             "https://bsky.app/profile/a/post/b",
+            "https://x.com/i/status/1",
+            "https://www.instagram.com/nasa/p/abc/",
+            "https://www.instagram.com/reels/abc/",
+            "https://staff.tumblr.com/post/180928042190",
+            "https://www.tumblr.com/staff/180928042190/titulo",
+            "https://www.facebook.com/watch/?v=1",
+            "https://www.facebook.com/nasa/videos/1",
+            "https://www.facebook.com/reel/1",
+            "https://www.facebook.com/photo.php?fbid=1",
+            "https://fb.watch/abc",
+            "https://www.snapchat.com/spotlight/abc",
         ] {
             assert!(!is_collection(&parse(url).unwrap()), "{url}");
         }

@@ -246,8 +246,10 @@ fn job(job: &Job) -> View<'_> {
             if outcome.incomplete {
                 line = line.push(text("faltan algunas").size(13).style(text::danger));
             }
-            line.push(action("Abrir", Message::Open(first.clone())))
-                .push(action("Mostrar en carpeta", Message::Reveal(first)))
+            if super::openable(&first) {
+                line = line.push(action("Abrir", Message::Open(first.clone())));
+            }
+            line.push(action("Mostrar en carpeta", Message::Reveal(first)))
         }
         Some(Err(error)) => {
             let reason = match error {

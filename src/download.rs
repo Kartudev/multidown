@@ -1,10 +1,13 @@
 //! Descargar una opción, informando del progreso.
 
 use std::fs;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+
+use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
 use crate::config::Config;
 use crate::engines::process::{self, CancelFlag, RunError};
@@ -160,12 +163,32 @@ fn move_without_overwrite(file: &Path, dest: &Path) -> std::io::Result<PathBuf> 
     };
     let mut target = dest.join(&name);
     let mut n = 2;
-    while target.exists() {
-        target = dest.join(format!("{stem} ({n}){extension}"));
-        n += 1;
+    loop {
+        match rename_new(file, &target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                target = dest.join(format!("{stem} ({n}){extension}"));
+                n += 1;
+            }
+            Err(e) => return Err(e),
+        }
     }
-    fs::rename(file, &target)?;
-    Ok(target)
+}
+
+/// `fs::rename` reemplaza en Windows; esto falla si el destino ya existe.
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let wide = |p: &Path| -> std::io::Result<Vec<u16>> {
+        Ok(std::path::absolute(p)?
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect())
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Carpeta de trabajo que desaparece siempre, termine como termine.
@@ -383,6 +406,28 @@ mod tests {
         assert!(n.ends_with(".mp4") && n.len() <= 184, "{}", n.len());
         assert_eq!(safe_name("CON.txt"), "_CON.txt");
         assert_eq!(safe_name("..."), "descarga");
+    }
+
+    #[test]
+    fn dos_descargas_que_acaban_a_la_vez_no_se_pisan() {
+        let d = tmp("a-la-vez");
+        for round in 0..20 {
+            let barrier = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                for i in 0..8 {
+                    let (d, barrier) = (&d, &barrier);
+                    s.spawn(move || {
+                        let src = d.join(format!("src{round}-{i}"));
+                        std::fs::create_dir_all(&src).unwrap();
+                        std::fs::write(src.join(format!("r{round}.mp3")), "x").unwrap();
+                        barrier.wait();
+                        move_without_overwrite(&src.join(format!("r{round}.mp3")), d).unwrap();
+                    });
+                }
+            });
+        }
+        let saved = std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        assert_eq!(saved, 160);
     }
 
     #[test]

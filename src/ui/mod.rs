@@ -106,6 +106,7 @@ pub struct App {
     pub jobs: Vec<Job>,
     next_job: u64,
     pub dark: bool,
+    closing: bool,
     start: Instant,
     drawn: bool,
     persist: bool,
@@ -170,6 +171,7 @@ impl App {
             jobs: Vec::new(),
             next_job: 0,
             dark: false,
+            closing: false,
             start,
             drawn: false,
             persist: false,
@@ -217,6 +219,7 @@ impl App {
             Message::Probed(..) | Message::Preview(..) => {}
             Message::Pick(choice) => return self.download(choice),
             Message::Job(id, event) => {
+                let finished = matches!(event, JobEvent::Done(_));
                 if matches!(event, JobEvent::Done(Err(download::Error::Cancelled))) {
                     self.jobs.retain(|j| j.id != id);
                 } else if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
@@ -225,6 +228,9 @@ impl App {
                         JobEvent::Done(result) => job.result = Some(result),
                     }
                 }
+                if finished && self.ready_to_quit() {
+                    return iced::exit();
+                }
             }
             Message::Cancel(id) => {
                 if let Some(job) = self.jobs.iter().find(|j| j.id == id) {
@@ -232,9 +238,10 @@ impl App {
                 }
             }
             Message::Dismiss(id) => self.jobs.retain(|j| j.id != id || j.result.is_none()),
-            Message::Open(path) => {
+            Message::Open(path) if openable(&path) => {
                 let _ = std::process::Command::new("explorer").arg(path).spawn();
             }
+            Message::Open(_) => {}
             Message::Reveal(path) => {
                 use std::os::windows::process::CommandExt;
                 let _ = std::process::Command::new("explorer")
@@ -272,6 +279,7 @@ impl App {
             }
             Message::Setup(event) => return self.setup_event(event),
             Message::RetrySetup => return self.prepare_engines(),
+            Message::UpdateEngines if self.updating => {}
             Message::UpdateEngines => {
                 self.updating = true;
                 let engines = self.engines.clone();
@@ -294,6 +302,7 @@ impl App {
             }
             Message::SystemTheme(mode) => self.dark = mode == iced::theme::Mode::Dark,
             Message::CloseRequested(id) => {
+                self.closing = true;
                 let active: Vec<&Job> = self.jobs.iter().filter(|j| j.result.is_none()).collect();
                 if active.is_empty() {
                     return iced::exit();
@@ -301,9 +310,9 @@ impl App {
                 for job in active {
                     job.cancel.store(true, Ordering::Relaxed);
                 }
-                // Un momento para que se borren los archivos a medias.
+                // Se sale cuando todas hayan limpiado; esto es solo el tope.
                 return background(move |tx| {
-                    std::thread::sleep(Duration::from_millis(900));
+                    std::thread::sleep(Duration::from_secs(6));
                     let _ = tx.unbounded_send(Message::Quit(id));
                 });
             }
@@ -521,6 +530,22 @@ impl App {
     }
 }
 
+pub fn openable(path: &std::path::Path) -> bool {
+    const MEDIA: [&str; 15] = [
+        "mp4", "m4v", "mov", "mkv", "webm", "mp3", "m4a", "opus", "ogg", "wav", "jpg", "jpeg",
+        "png", "webp", "gif",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MEDIA.iter().any(|m| m.eq_ignore_ascii_case(e)))
+}
+
+impl App {
+    fn ready_to_quit(&self) -> bool {
+        self.closing && self.jobs.iter().all(|j| j.result.is_some())
+    }
+}
+
 /// Ctrl+V fuera del campo; dentro lo gestiona el propio campo.
 fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
     match (event, status) {
@@ -630,6 +655,29 @@ mod tests {
         // ffmpeg solo hace falta para descargar: no retiene el análisis.
         let _ = a.update(Message::Setup(SetupEvent::Installed(Engine::YtDlp)));
         assert!(matches!(a.analysis, Analysis::Loading(_)));
+    }
+
+    #[test]
+    fn cerrar_espera_a_que_se_borre_lo_que_esta_a_medias() {
+        let mut a = app();
+        paste(&mut a, "https://youtu.be/a");
+        let _ = a.update(Message::Probed(a.seq, Ok((media(), Backend::YtDlp))));
+        let _ = a.update(Message::Pick(Choice::Video(720)));
+        let _ = a.update(Message::CloseRequested(window::Id::unique()));
+        assert!(a.jobs[0].cancel.load(Ordering::Relaxed));
+        assert!(!a.ready_to_quit(), "aún no ha terminado de limpiar");
+        let _ = a.update(Message::Job(a.jobs[0].id, JobEvent::Done(Err(download::Error::Cancelled))));
+        assert!(a.ready_to_quit());
+    }
+
+    #[test]
+    fn abrir_solo_archivos_multimedia() {
+        for name in ["a.mp4", "a.MP3", "a.m4a", "a.jpg", "a.png", "a.webp", "a.gif"] {
+            assert!(openable(std::path::Path::new(name)), "{name}");
+        }
+        for name in ["a.exe", "a.hta", "a.js", "a.scr", "a.bat", "a.lnk", "a"] {
+            assert!(!openable(std::path::Path::new(name)), "{name}");
+        }
     }
 
     #[test]

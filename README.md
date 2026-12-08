@@ -38,7 +38,7 @@ Probado el 8 de diciembre de 2026 con un enlace público y sin iniciar sesión. 
 | Snapchat Spotlight | Falló con el enlace probado |
 | Threads | No compatible |
 
-**Sesión:** cuando una web la pide, se puede usar Firefox o un archivo `cookies.txt`. Las cookies de Chrome y Edge no se pueden leer en Windows. La app no copia ni guarda las cookies, solo recuerda cuál elegiste.
+**Sesión:** cuando una web la pide, se puede usar Firefox o un archivo `cookies.txt`. Las cookies de Chrome y Edge no se pueden leer en Windows. La app no copia ni guarda las cookies, solo recuerda cuál elegiste. Si eliges un `cookies.txt`, los propios motores pueden reescribirlo para renovar la sesión.
 
 ## Compilar
 
