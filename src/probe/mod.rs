@@ -286,7 +286,7 @@ mod tests {
                     format!("FALLO {error:?} {}", line.chars().take(160).collect::<String>())
                 }
             };
-            println!("{} {:>5} ms  {url}\n    {result}", format!("{:?}", link.site), start.elapsed().as_millis());
+            println!("{:?} {:>5} ms  {url}\n    {result}", link.site, start.elapsed().as_millis());
         }
     }
 
