@@ -14,6 +14,7 @@ sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+dirs = "5"
 
 [patch.crates-io]
 iced = { git = "https://github.com/Kartudev/ferroiced", rev = "3becf973141bdb4873ea2b9d8acab2bb603294ae" }
