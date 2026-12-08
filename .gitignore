@@ -1,3 +1,5 @@
 /target
+/.superpowers
+/.cargo
 *.log
 cookies*.txt
