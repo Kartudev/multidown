@@ -1,11 +1,20 @@
 #[path = "src/logo.rs"]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod logo;
-
-use image::codecs::ico::{IcoEncoder, IcoFrame};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/logo.rs");
     println!("cargo:rerun-if-changed=build.rs");
+    // El icono del .exe solo hace falta al compilar para Windows.
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        embed_icon();
+    }
+}
+
+#[cfg(windows)]
+fn embed_icon() {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
     let frames: Vec<IcoFrame> = [16, 20, 24, 32, 48, 64, 256]
         .into_iter()
         .map(|size| {

@@ -34,7 +34,19 @@ impl Lang {
         {
             return lang;
         }
-        Lang::from_langid(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
+        system_language()
+    }
+
+    /// De un código como `es_ES.UTF-8` o `fr`; sin traducción propia, inglés.
+    pub fn from_code(code: &str) -> Lang {
+        match code.trim().get(..2).map(str::to_ascii_lowercase).as_deref() {
+            Some("es") => Lang::Es,
+            Some("fr") => Lang::Fr,
+            Some("de") => Lang::De,
+            Some("pt") => Lang::Pt,
+            Some("it") => Lang::It,
+            _ => Lang::En,
+        }
     }
 
     pub fn texts(self) -> &'static Texts {
@@ -47,6 +59,21 @@ impl Lang {
             Lang::It => &IT,
         }
     }
+}
+
+#[cfg(windows)]
+fn system_language() -> Lang {
+    Lang::from_langid(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() })
+}
+
+/// El idioma de la sesión, por el orden en que lo consultan los programas.
+#[cfg(unix)]
+fn system_language() -> Lang {
+    ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty() && value != "C" && value != "POSIX")
+        .map_or(Lang::En, |value| Lang::from_code(value.split(':').next().unwrap_or("")))
 }
 
 pub fn lang() -> Lang {
@@ -593,6 +620,16 @@ static IT: Texts = Texts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idioma_segun_el_codigo_de_linux() {
+        for (code, lang) in [
+            ("es_ES.UTF-8", Lang::Es), ("fr_CA", Lang::Fr), ("de", Lang::De), ("pt_BR.UTF-8", Lang::Pt),
+            ("it_IT", Lang::It), ("en_GB.UTF-8", Lang::En), ("ja_JP", Lang::En), ("", Lang::En), ("C", Lang::En),
+        ] {
+            assert_eq!(Lang::from_code(code), lang, "{code}");
+        }
+    }
 
     #[test]
     fn idioma_segun_windows() {

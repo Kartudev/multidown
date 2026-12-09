@@ -7,9 +7,15 @@ use iced::{Background, Border, Color, Font, Theme, color};
 use super::App;
 
 /// Texto corriente.
+#[cfg(windows)]
 pub const TEXT: Font = Font::with_name("Segoe UI");
+#[cfg(not(windows))]
+pub const TEXT: Font = Font::DEFAULT;
 /// Nombre, títulos y calidades: la letra de señalización que trae Windows.
+#[cfg(windows)]
 pub const SIGN: Font = Font::with_name("Bahnschrift");
+#[cfg(not(windows))]
+pub const SIGN: Font = Font::DEFAULT;
 
 pub fn of(app: &App) -> Theme {
     let palette = if app.dark {

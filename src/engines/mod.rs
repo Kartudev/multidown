@@ -25,12 +25,17 @@ impl Engine {
         }
     }
 
+    /// Nombre del ejecutable dentro de la carpeta de cada versión.
     pub fn exe(self) -> &'static str {
         match self {
-            Engine::YtDlp => "yt-dlp.exe",
-            Engine::GalleryDl => "gallery-dl.exe",
-            Engine::Ffmpeg => "ffmpeg.exe",
-            Engine::Deno => "deno.exe",
+            Engine::YtDlp if cfg!(windows) => "yt-dlp.exe",
+            Engine::YtDlp => "yt-dlp_linux",
+            Engine::GalleryDl if cfg!(windows) => "gallery-dl.exe",
+            Engine::GalleryDl => "gallery-dl",
+            Engine::Ffmpeg if cfg!(windows) => "ffmpeg.exe",
+            Engine::Ffmpeg => "ffmpeg",
+            Engine::Deno if cfg!(windows) => "deno.exe",
+            Engine::Deno => "deno",
         }
     }
 }

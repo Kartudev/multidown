@@ -1,6 +1,6 @@
 [package]
 name = "multidown"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Descarga videos, audio e imagenes de redes sociales pegando un enlace"
@@ -15,9 +15,18 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 dirs = "5"
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 
-[build-dependencies]
+[target.'cfg(unix)'.dependencies]
+iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
+libc = "0.2"
+# Cargar Wayland al ejecutar, no al enlazar: el binario sirve también donde no esté instalado.
+wayland-sys = { version = "0.31", default-features = false, features = ["dlopen"] }
+tar = { version = "0.4", default-features = false }
+lzma-rs = "0.3"
+
+[target.'cfg(windows)'.build-dependencies]
 image = { version = "0.25", default-features = false, features = ["ico", "png"] }
 winresource = "0.1"
 

@@ -41,18 +41,40 @@ impl Browser {
         }
     }
 
-    fn profile(self, local: &Path, roaming: &Path) -> PathBuf {
+    /// Carpetas donde puede estar el perfil. En Windows, `local` y `roaming` son
+    /// AppData; en Linux, `~/.config` y `~`.
+    fn profiles(self, local: &Path, roaming: &Path) -> Vec<PathBuf> {
+        let at = |base: &Path, parts: &[&str]| vec![parts.iter().fold(base.to_path_buf(), |p, s| p.join(s))];
+        if cfg!(windows) {
+            return match self {
+                Browser::Firefox => at(roaming, &["Mozilla", "Firefox", "Profiles"]),
+                Browser::LibreWolf => at(roaming, &["librewolf", "Profiles"]),
+                Browser::Waterfox => at(roaming, &["Waterfox", "Profiles"]),
+                Browser::Zen => at(roaming, &["zen", "Profiles"]),
+                Browser::Chrome => at(local, &["Google", "Chrome", "User Data"]),
+                Browser::Edge => at(local, &["Microsoft", "Edge", "User Data"]),
+                Browser::Brave => at(local, &["BraveSoftware", "Brave-Browser", "User Data"]),
+                Browser::Opera => at(roaming, &["Opera Software", "Opera Stable"]),
+                Browser::Vivaldi => at(local, &["Vivaldi", "User Data"]),
+                Browser::Chromium => at(local, &["Chromium", "User Data"]),
+            };
+        }
         match self {
-            Browser::Firefox => roaming.join("Mozilla/Firefox/Profiles"),
-            Browser::LibreWolf => roaming.join("librewolf/Profiles"),
-            Browser::Waterfox => roaming.join("Waterfox/Profiles"),
-            Browser::Zen => roaming.join("zen/Profiles"),
-            Browser::Chrome => local.join("Google/Chrome/User Data"),
-            Browser::Edge => local.join("Microsoft/Edge/User Data"),
-            Browser::Brave => local.join("BraveSoftware/Brave-Browser/User Data"),
-            Browser::Opera => roaming.join("Opera Software/Opera Stable"),
-            Browser::Vivaldi => local.join("Vivaldi/User Data"),
-            Browser::Chromium => local.join("Chromium/User Data"),
+            // Ubuntu instala Firefox como snap; hay quien lo tiene en Flatpak.
+            Browser::Firefox => vec![
+                roaming.join(".mozilla/firefox"),
+                roaming.join("snap/firefox/common/.mozilla/firefox"),
+                roaming.join(".var/app/org.mozilla.firefox/.mozilla/firefox"),
+            ],
+            Browser::LibreWolf => at(roaming, &[".librewolf"]),
+            Browser::Waterfox => at(roaming, &[".waterfox"]),
+            Browser::Zen => at(roaming, &[".zen"]),
+            Browser::Chrome => at(local, &["google-chrome"]),
+            Browser::Edge => at(local, &["microsoft-edge"]),
+            Browser::Brave => at(local, &["BraveSoftware", "Brave-Browser"]),
+            Browser::Opera => at(local, &["opera"]),
+            Browser::Vivaldi => at(local, &["vivaldi"]),
+            Browser::Chromium => at(local, &["chromium"]),
         }
     }
 
@@ -62,13 +84,14 @@ impl Browser {
             // Los motores no los conocen: son un Firefox con otra carpeta.
             Browser::LibreWolf | Browser::Waterfox | Browser::Zen => {
                 let (local, roaming) = data_dirs();
-                format!("firefox:{}", self.profile(&local, &roaming).display())
+                format!("firefox:{}", self.profiles(&local, &roaming)[0].display())
             }
             _ => self.name().to_ascii_lowercase(),
         }
     }
 
     /// Reconoce el programa de una orden registrada en Windows.
+    #[cfg(windows)]
     pub fn from_command(command: &str) -> Option<Browser> {
         let command = command.to_ascii_lowercase();
         let end = command.find(".exe")?;
@@ -94,22 +117,62 @@ impl Browser {
     pub fn installed_in(local: &Path, roaming: &Path, programs: &[Browser]) -> Vec<Browser> {
         Browser::ALL
             .into_iter()
-            .filter(|b| programs.contains(b) && b.profile(local, roaming).is_dir())
+            .filter(|b| programs.contains(b) && b.profiles(local, roaming).iter().any(|p| p.is_dir()))
             .collect()
     }
 
     /// Mira el registro y si existe la carpeta del perfil; no lee nada de ella.
+    #[cfg(windows)]
     pub fn installed() -> Vec<Browser> {
         let (local, roaming) = data_dirs();
         let programs: Vec<Browser> =
             crate::registry::browser_commands().iter().filter_map(|c| Browser::from_command(c)).collect();
         Browser::installed_in(&local, &roaming, &programs)
     }
+
+    /// Programa que lo lanza en Linux: el nombre de su ejecutable.
+    #[cfg(unix)]
+    pub fn from_program(name: &str) -> Option<Browser> {
+        match name {
+            "firefox" | "firefox-esr" => Some(Browser::Firefox),
+            "librewolf" => Some(Browser::LibreWolf),
+            "waterfox" => Some(Browser::Waterfox),
+            "zen" | "zen-browser" => Some(Browser::Zen),
+            "google-chrome" | "google-chrome-stable" => Some(Browser::Chrome),
+            "microsoft-edge" | "microsoft-edge-stable" => Some(Browser::Edge),
+            "brave" | "brave-browser" => Some(Browser::Brave),
+            "opera" => Some(Browser::Opera),
+            "vivaldi" | "vivaldi-stable" => Some(Browser::Vivaldi),
+            "chromium" | "chromium-browser" => Some(Browser::Chromium),
+            _ => None,
+        }
+    }
+
+    /// Mira qué ejecutables hay en el PATH y si existe la carpeta del perfil.
+    #[cfg(unix)]
+    pub fn installed() -> Vec<Browser> {
+        let (local, roaming) = data_dirs();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let programs: Vec<Browser> = std::env::split_paths(&path)
+            .filter_map(|dir| std::fs::read_dir(dir).ok())
+            .flatten()
+            .flatten()
+            .filter_map(|entry| Browser::from_program(entry.file_name().to_str()?))
+            .collect();
+        Browser::installed_in(&local, &roaming, &programs)
+    }
 }
 
+#[cfg(windows)]
 fn data_dirs() -> (PathBuf, PathBuf) {
     let temp = std::env::temp_dir;
     (dirs::data_local_dir().unwrap_or_else(temp), dirs::config_dir().unwrap_or_else(temp))
+}
+
+#[cfg(unix)]
+fn data_dirs() -> (PathBuf, PathBuf) {
+    let temp = std::env::temp_dir;
+    (dirs::config_dir().unwrap_or_else(temp), dirs::home_dir().unwrap_or_else(temp))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +254,7 @@ mod tests {
         assert_eq!(c, Config { dest: d, session: Session::Browser(Browser::Firefox) });
     }
 
+    #[cfg(windows)]
     #[test]
     fn reconoce_el_navegador_por_su_orden_registrada() {
         for (command, expected) in [
@@ -207,11 +271,16 @@ mod tests {
         }
     }
 
+    /// Carpeta de perfil de cada sistema.
+    fn profile_dir(base: &Path, windows: &str, linux: &str) -> PathBuf {
+        base.join(if cfg!(windows) { windows } else { linux })
+    }
+
     #[test]
     fn un_perfil_sin_programa_no_se_ofrece() {
         let d = tmp("restos");
-        std::fs::create_dir_all(d.join("local/Microsoft/Edge/User Data")).unwrap();
-        std::fs::create_dir_all(d.join("roaming/zen/Profiles")).unwrap();
+        std::fs::create_dir_all(profile_dir(&d.join("local"), "Microsoft/Edge/User Data", "microsoft-edge")).unwrap();
+        std::fs::create_dir_all(profile_dir(&d.join("roaming"), "zen/Profiles", ".zen")).unwrap();
         let found = Browser::installed_in(&d.join("local"), &d.join("roaming"), &[Browser::Edge, Browser::Chrome]);
         assert_eq!(found, [Browser::Edge]);
     }
@@ -220,9 +289,33 @@ mod tests {
     fn solo_se_ofrecen_los_navegadores_con_perfil() {
         let d = tmp("navegadores");
         let (local, roaming) = (d.join("local"), d.join("roaming"));
-        std::fs::create_dir_all(local.join("Microsoft/Edge/User Data")).unwrap();
-        std::fs::create_dir_all(roaming.join("zen/Profiles")).unwrap();
+        std::fs::create_dir_all(profile_dir(&local, "Microsoft/Edge/User Data", "microsoft-edge")).unwrap();
+        std::fs::create_dir_all(profile_dir(&roaming, "zen/Profiles", ".zen")).unwrap();
         assert_eq!(Browser::installed_in(&local, &roaming, &Browser::ALL), [Browser::Zen, Browser::Edge]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn firefox_tambien_se_busca_en_snap_y_flatpak() {
+        let d = tmp("snap");
+        std::fs::create_dir_all(d.join("home/snap/firefox/common/.mozilla/firefox")).unwrap();
+        let found = Browser::installed_in(&d.join("config"), &d.join("home"), &[Browser::Firefox]);
+        assert_eq!(found, [Browser::Firefox]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reconoce_el_navegador_por_su_ejecutable() {
+        for (name, expected) in [
+            ("firefox", Some(Browser::Firefox)),
+            ("google-chrome-stable", Some(Browser::Chrome)),
+            ("chromium-browser", Some(Browser::Chromium)),
+            ("brave-browser", Some(Browser::Brave)),
+            ("microsoft-edge", Some(Browser::Edge)),
+            ("xdg-open", None),
+        ] {
+            assert_eq!(Browser::from_program(name), expected, "{name}");
+        }
     }
 
     #[test]
