@@ -1,13 +1,10 @@
 //! Descargar una opción, informando del progreso.
 
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-
-use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
 use crate::config::Config;
 use crate::engines::process::{self, CancelFlag, RunError};
@@ -176,8 +173,11 @@ fn move_without_overwrite(file: &Path, dest: &Path) -> std::io::Result<PathBuf> 
     }
 }
 
-/// `fs::rename` reemplaza en Windows; esto falla si el destino ya existe.
+/// Mueve sin reemplazar: falla con `AlreadyExists` si el destino ya existe.
+#[cfg(windows)]
 fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     let wide = |p: &Path| -> std::io::Result<Vec<u16>> {
         Ok(std::path::absolute(p)?
             .as_os_str()
@@ -190,6 +190,18 @@ fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// `rename` reemplaza en Linux; un enlace nuevo solo se crea si el destino no existe.
+#[cfg(unix)]
+fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::hard_link(from, to) {
+        Ok(()) => fs::remove_file(from),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        // Sistemas de archivos sin enlaces (FAT, exFAT): se comprueba y se mueve.
+        Err(_) if to.exists() => Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(_) => fs::rename(from, to),
+    }
 }
 
 /// Carpeta de trabajo que desaparece siempre, termine como termine.
@@ -450,7 +462,8 @@ mod tests {
         // Un "yt-dlp" falso: ping tarda de sobra.
         std::fs::create_dir_all(bin.join("yt-dlp/v")).unwrap();
         std::fs::write(bin.join("yt-dlp/current"), "v").unwrap();
-        std::fs::copy("C:/Windows/System32/PING.EXE", bin.join("yt-dlp/v/yt-dlp.exe")).unwrap();
+        let slow = if cfg!(windows) { "C:/Windows/System32/PING.EXE" } else { "/bin/sleep" };
+        std::fs::copy(slow, bin.join("yt-dlp/v").join(Engine::YtDlp.exe())).unwrap();
         let cancel = CancelFlag::default();
         cancel.store(true, Ordering::Relaxed);
         let result = run(&request(Choice::Video(720), d.clone()), Backend::YtDlp, &Engines::new(bin), &cancel, &mut |_| {});

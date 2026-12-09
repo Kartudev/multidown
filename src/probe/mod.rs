@@ -403,7 +403,7 @@ mod tests {
         }
         // Los derivados de Firefox se leen indicando su carpeta de perfiles.
         let zen = session_args(&Session::Browser(Browser::Zen));
-        assert!(zen[1].starts_with("firefox:") && zen[1].ends_with("Profiles"), "{zen:?}");
+        assert!(zen[1].starts_with("firefox:") && zen[1].contains(if cfg!(windows) { "Profiles" } else { ".zen" }), "{zen:?}");
         assert_eq!(session_args(&Session::CookiesFile("c.txt".into())), ["--cookies", "c.txt"]);
     }
 

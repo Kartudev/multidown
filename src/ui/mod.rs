@@ -281,15 +281,10 @@ impl App {
             }
             Message::Dismiss(id) => self.jobs.retain(|j| j.id != id || j.result.is_none()),
             Message::Open(path) if openable(&path) => {
-                let _ = std::process::Command::new("explorer").arg(path).spawn();
+                open_with_system(&path);
             }
             Message::Open(_) => {}
-            Message::Reveal(path) => {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("explorer")
-                    .raw_arg(format!("/select,\"{}\"", path.display()))
-                    .spawn();
-            }
+            Message::Reveal(path) => reveal(&path),
             Message::PickFolder => {
                 let dialog = rfd::AsyncFileDialog::new().set_directory(&self.config.dest);
                 return Task::perform(dialog.pick_folder(), |f| {
@@ -606,6 +601,30 @@ impl App {
         }
         Subscription::batch(all)
     }
+}
+
+#[cfg(windows)]
+fn open_with_system(path: &std::path::Path) {
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
+#[cfg(windows)]
+fn reveal(path: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn();
+}
+
+#[cfg(unix)]
+fn open_with_system(path: &std::path::Path) {
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+/// No hay una orden común para señalar un archivo: se abre su carpeta.
+#[cfg(unix)]
+fn reveal(path: &std::path::Path) {
+    open_with_system(path.parent().unwrap_or(path));
 }
 
 pub fn openable(path: &std::path::Path) -> bool {

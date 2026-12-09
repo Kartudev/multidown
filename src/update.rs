@@ -11,7 +11,11 @@ use crate::i18n::{fill, t};
 
 const LATEST: &str = "https://api.github.com/repos/Kartudev/multidown/releases/latest";
 const DOWNLOADS: &str = "https://github.com/Kartudev/multidown/releases/download/";
+/// El archivo de cada sistema dentro de la publicación.
+#[cfg(windows)]
 const ASSET: &str = "multidown.exe";
+#[cfg(unix)]
+const ASSET: &str = "multidown-linux-x86_64";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +88,11 @@ pub fn apply(release: &Release, exe: &Path) -> Result<(), String> {
     }
     let new = beside(exe, "new");
     std::fs::write(&new, bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
     swap(exe, &new).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         e.to_string()
@@ -126,7 +135,7 @@ mod tests {
         let asset = |name: &str| {
             format!(r#"{{"name":"{name}","browser_download_url":"{host}/releases/download/{tag}/{name}"}}"#)
         };
-        format!(r#"{{"tag_name":"{tag}","assets":[{},{}]}}"#, asset("multidown.exe"), asset("SHA256SUMS"))
+        format!(r#"{{"tag_name":"{tag}","assets":[{},{}]}}"#, asset(ASSET), asset("SHA256SUMS"))
     }
 
     const REPO: &str = "https://github.com/Kartudev/multidown";
@@ -182,6 +191,7 @@ mod tests {
         std::fs::write(&exe, "viejo").unwrap();
         apply(&found, &exe).unwrap();
         println!("{} {} bytes", found.version, std::fs::metadata(&exe).unwrap().len());
-        assert!(std::fs::read(&exe).unwrap().starts_with(b"MZ"));
+        let head = std::fs::read(&exe).unwrap();
+        assert!(head.starts_with(b"MZ") || head.starts_with(b"\x7fELF"));
     }
 }

@@ -13,33 +13,47 @@ use crate::i18n::{fill, t};
 
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Un solo ejecutable.
+    Raw,
+    Zip,
+    TarXz,
+}
+
 struct Source {
     release: &'static str,
     asset: &'static str,
     sums: &'static str,
+    kind: Kind,
 }
 
 fn source(engine: Engine) -> Source {
+    let windows = cfg!(windows);
     match engine {
         Engine::YtDlp => Source {
             release: "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest",
-            asset: "yt-dlp_win.zip",
+            asset: if windows { "yt-dlp_win.zip" } else { "yt-dlp_linux.zip" },
             sums: "SHA2-256SUMS",
+            kind: Kind::Zip,
         },
         Engine::GalleryDl => Source {
             release: "https://codeberg.org/api/v1/repos/mikf/gallery-dl/releases/latest",
-            asset: "gallery-dl.exe",
+            asset: if windows { "gallery-dl.exe" } else { "gallery-dl.bin" },
             sums: "SHA256SUMS",
+            kind: Kind::Raw,
         },
         Engine::Ffmpeg => Source {
             release: "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/latest",
-            asset: "ffmpeg-master-latest-win64-gpl.zip",
+            asset: if windows { "ffmpeg-master-latest-win64-gpl.zip" } else { "ffmpeg-master-latest-linux64-gpl.tar.xz" },
             sums: "checksums.sha256",
+            kind: if windows { Kind::Zip } else { Kind::TarXz },
         },
         Engine::Deno => Source {
             release: "https://api.github.com/repos/denoland/deno/releases/latest",
-            asset: "deno-x86_64-pc-windows-msvc.zip",
-            sums: "deno-x86_64-pc-windows-msvc.zip.sha256sum",
+            asset: if windows { "deno-x86_64-pc-windows-msvc.zip" } else { "deno-x86_64-unknown-linux-gnu.zip" },
+            sums: if windows { "deno-x86_64-pc-windows-msvc.zip.sha256sum" } else { "deno-x86_64-unknown-linux-gnu.zip.sha256sum" },
+            kind: Kind::Zip,
         },
     }
 }
@@ -168,11 +182,12 @@ pub fn place(engines: &Engines, engine: Engine, file: &Path, sha256: &str, versi
     let partial = home.join(format!("{version}.partial"));
     let _ = fs::remove_dir_all(&partial);
     fs::create_dir_all(&partial).map_err(io)?;
-    let extracted = if source(engine).asset.ends_with(".zip") {
-        extract(engine, file, &partial)
-    } else {
-        fs::copy(file, partial.join(engine.exe())).map(drop).map_err(io)
-    };
+    let extracted = match source(engine).kind {
+        Kind::Zip => extract(engine, file, &partial),
+        Kind::TarXz => extract_tar_xz(engine, file, &partial),
+        Kind::Raw => fs::copy(file, partial.join(engine.exe())).map(drop).map_err(io),
+    }
+    .and_then(|()| make_executable(&partial));
     if let Err(e) = extracted.and_then(|()| {
         if partial.join(engine.exe()).is_file() {
             Ok(())
@@ -217,7 +232,7 @@ fn extract(engine: Engine, file: &Path, into: &Path) -> Result<(), String> {
         }
         let target: PathBuf = if engine == Engine::Ffmpeg {
             match name.file_name() {
-                Some(f) if f == "ffmpeg.exe" || f == "ffprobe.exe" => into.join(f),
+                Some(f) if is_ffmpeg_tool(f) => into.join(f),
                 _ => continue,
             }
         } else {
@@ -228,6 +243,62 @@ fn extract(engine: Engine, file: &Path, into: &Path) -> Result<(), String> {
         }
         std::io::copy(&mut entry, &mut File::create(&target).map_err(|e| bad(&e))?).map_err(|e| bad(&e))?;
     }
+    Ok(())
+}
+
+fn is_ffmpeg_tool(name: &std::ffi::OsStr) -> bool {
+    ["ffmpeg", "ffprobe"].iter().any(|n| name == format!("{n}{}", std::env::consts::EXE_SUFFIX).as_str())
+}
+
+/// Los de ffmpeg vienen en `.tar.xz`: se descomprime a un archivo y se leen sus ejecutables.
+#[cfg(unix)]
+fn extract_tar_xz(engine: Engine, file: &Path, into: &Path) -> Result<(), String> {
+    let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", fill(t().package_broken, engine.name()));
+    let tar_file = into.join("paquete.tar");
+    let mut input = std::io::BufReader::new(File::open(file).map_err(|e| bad(&e))?);
+    let mut output = File::create(&tar_file).map_err(|e| bad(&e))?;
+    lzma_rs::xz_decompress(&mut input, &mut output).map_err(|e| bad(&e))?;
+    drop(output);
+    let result = (|| {
+        let mut archive = tar::Archive::new(File::open(&tar_file)?);
+        for entry in archive.entries()? {
+            let mut entry = entry?;
+            let path = entry.path()?.into_owned();
+            match path.file_name() {
+                Some(f) if entry.header().entry_type().is_file() && is_ffmpeg_tool(f) => {
+                    std::io::copy(&mut entry, &mut File::create(into.join(f))?)?;
+                }
+                _ => {}
+            }
+        }
+        std::io::Result::Ok(())
+    })();
+    let _ = fs::remove_file(&tar_file);
+    result.map_err(|e| bad(&e))
+}
+
+#[cfg(not(unix))]
+fn extract_tar_xz(engine: Engine, _file: &Path, _into: &Path) -> Result<(), String> {
+    Err(fill(t().package_broken, engine.name()))
+}
+
+/// En Linux nada es ejecutable si no se marca.
+#[cfg(unix)]
+fn make_executable(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            make_executable(&path)?;
+        } else {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn make_executable(_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -299,12 +370,58 @@ mod tests {
         (path, s)
     }
 
+    /// En Windows el paquete de ffmpeg es un zip; en Linux, un tar.xz.
+    fn place_zip_as_ffmpeg(engines: &Engines, zip: &Path, sum: &str) {
+        if cfg!(windows) {
+            place(engines, Engine::Ffmpeg, zip, sum, "latest").unwrap();
+        } else {
+            #[cfg(unix)]
+            {
+                let tar_xz = pack_tar_xz(zip);
+                place(engines, Engine::Ffmpeg, &tar_xz.0, &tar_xz.1, "latest").unwrap();
+            }
+        }
+    }
+
+    /// Reempaqueta los archivos de un zip de prueba como `.tar.xz`.
+    #[cfg(unix)]
+    fn pack_tar_xz(zip: &Path) -> (PathBuf, String) {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
+        let mut builder = tar::Builder::new(Vec::new());
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i).unwrap();
+            let mut header = tar::Header::new_gnu();
+            header.set_size(2);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, entry.name(), &b"MZ"[..]).unwrap();
+        }
+        let tar = builder.into_inner().unwrap();
+        let path = zip.with_extension("tar.xz");
+        let mut out = std::fs::File::create(&path).unwrap();
+        lzma_rs::xz_compress(&mut std::io::Cursor::new(tar), &mut out).unwrap();
+        let sum = sum(&std::fs::read(&path).unwrap());
+        (path, sum)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lo_instalado_se_puede_ejecutar() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("permisos");
+        let engines = Engines::new(d.join("bin"));
+        std::fs::write(d.join("g.bin"), b"\x7fELF").unwrap();
+        place(&engines, Engine::GalleryDl, &d.join("g.bin"), &sum(b"\x7fELF"), "v1").unwrap();
+        let mode = std::fs::metadata(engines.path(Engine::GalleryDl).unwrap()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
+    }
+
     #[test]
     fn instala_exe_suelto() {
         let d = tmp("exe");
         let engines = Engines::new(d.join("bin"));
-        std::fs::write(d.join("g.exe"), b"MZ").unwrap();
-        place(&engines, Engine::GalleryDl, &d.join("g.exe"), &sum(b"MZ").to_uppercase(), "v1").unwrap();
+        std::fs::write(d.join("g.bin"), b"MZ").unwrap();
+        place(&engines, Engine::GalleryDl, &d.join("g.bin"), &sum(b"MZ").to_uppercase(), "v1").unwrap();
         assert!(engines.path(Engine::GalleryDl).unwrap().is_file());
         assert_eq!(engines.version(Engine::GalleryDl).as_deref(), Some("v1"));
     }
@@ -313,9 +430,9 @@ mod tests {
     fn actualizar_conserva_la_version_anterior() {
         let d = tmp("anterior");
         let engines = Engines::new(d.join("bin"));
-        std::fs::write(d.join("g.exe"), b"MZ").unwrap();
+        std::fs::write(d.join("g.bin"), b"MZ").unwrap();
         for v in ["v1", "v2", "v3"] {
-            place(&engines, Engine::GalleryDl, &d.join("g.exe"), &sum(b"MZ"), v).unwrap();
+            place(&engines, Engine::GalleryDl, &d.join("g.bin"), &sum(b"MZ"), v).unwrap();
         }
         // Una descarga en marcha puede seguir usando la anterior.
         assert!(d.join("bin/gallery-dl/v2").is_dir());
@@ -326,11 +443,11 @@ mod tests {
     fn dos_instalaciones_a_la_vez_no_se_pisan() {
         let d = tmp("carrera");
         let engines = Engines::new(d.join("bin"));
-        std::fs::write(d.join("g.exe"), vec![0u8; 2_000_000]).unwrap();
+        std::fs::write(d.join("g.bin"), vec![0u8; 2_000_000]).unwrap();
         let expected = sum(&vec![0u8; 2_000_000]);
         std::thread::scope(|s| {
             let threads: Vec<_> = (0..8)
-                .map(|_| s.spawn(|| place(&engines, Engine::GalleryDl, &d.join("g.exe"), &expected, "v1")))
+                .map(|_| s.spawn(|| place(&engines, Engine::GalleryDl, &d.join("g.bin"), &expected, "v1")))
                 .collect();
             for t in threads {
                 t.join().unwrap().unwrap();
@@ -343,8 +460,8 @@ mod tests {
     fn suma_incorrecta_no_instala() {
         let d = tmp("suma");
         let engines = Engines::new(d.join("bin"));
-        std::fs::write(d.join("g.exe"), b"MZ").unwrap();
-        assert!(place(&engines, Engine::GalleryDl, &d.join("g.exe"), &sum(b"otro"), "v1").is_err());
+        std::fs::write(d.join("g.bin"), b"MZ").unwrap();
+        assert!(place(&engines, Engine::GalleryDl, &d.join("g.bin"), &sum(b"otro"), "v1").is_err());
         assert_eq!(engines.path(Engine::GalleryDl), None);
     }
 
@@ -354,7 +471,7 @@ mod tests {
         let engines = Engines::new(d.join("bin"));
         let partial = d.join("bin/yt-dlp/v1.partial");
         std::fs::create_dir_all(&partial).unwrap();
-        std::fs::write(partial.join("yt-dlp.exe"), b"MZ").unwrap();
+        std::fs::write(partial.join(Engine::YtDlp.exe()), b"MZ").unwrap();
         assert_eq!(engines.path(Engine::YtDlp), None);
     }
 
@@ -362,10 +479,12 @@ mod tests {
     fn zip_de_ffmpeg_saca_solo_los_ejecutables() {
         let d = tmp("ffmpeg");
         let engines = Engines::new(d.join("bin"));
-        let (zip, s) = zip_with(&d, &["x/bin/ffmpeg.exe", "x/bin/ffprobe.exe", "x/bin/ffplay.exe", "x/doc/a.html"]);
-        place(&engines, Engine::Ffmpeg, &zip, &s, "latest").unwrap();
+        let x = std::env::consts::EXE_SUFFIX;
+        let names = [format!("x/bin/ffmpeg{x}"), format!("x/bin/ffprobe{x}"), format!("x/bin/ffplay{x}"), "x/doc/a.html".to_owned()];
+        let (zip, s) = zip_with(&d, &names.each_ref().map(String::as_str));
+        place_zip_as_ffmpeg(&engines, &zip, &s);
         let dir = engines.path(Engine::Ffmpeg).unwrap().parent().unwrap().to_owned();
-        assert!(dir.join("ffprobe.exe").is_file());
+        assert!(dir.join(format!("ffprobe{x}")).is_file());
         assert_eq!(std::fs::read_dir(dir).unwrap().count(), 2);
     }
 
@@ -373,7 +492,7 @@ mod tests {
     fn zip_con_rutas_fuera_se_rechaza() {
         let d = tmp("slip");
         let engines = Engines::new(d.join("bin"));
-        let (zip, s) = zip_with(&d, &["yt-dlp.exe", "../../fuera.txt"]);
+        let (zip, s) = zip_with(&d, &[Engine::YtDlp.exe(), "../../fuera.txt"]);
         assert!(place(&engines, Engine::YtDlp, &zip, &s, "v1").is_err());
         assert_eq!(engines.path(Engine::YtDlp), None);
         assert!(!d.join("bin/fuera.txt").exists());
@@ -398,7 +517,7 @@ mod tests {
     fn lee_los_formatos_de_sumas() {
         let a = "a".repeat(64);
         let b = "b".repeat(64);
-        let list = format!("{a}  yt-dlp.exe\n{b}  yt-dlp_win.zip\n");
+        let list = format!("{a}  yt-dlp.exe\n{b}  yt-dlp_win.zip\n");  // formato de las sumas
         assert_eq!(find_sum(&list, "yt-dlp_win.zip"), Some(b.clone()));
         let powershell = format!("Algorithm : SHA256\r\nHash      : {}\r\nPath      : C:\\a\\deno.zip\r\n", a.to_uppercase());
         assert_eq!(find_sum(&powershell, "deno.zip"), Some(a));

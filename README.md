@@ -48,6 +48,15 @@ Probado el 8 de diciembre de 2026 con un enlace público y sin iniciar sesión. 
 
 **Idioma:** el de Windows, entre español, inglés, francés, alemán, portugués e italiano. Con cualquier otro, inglés.
 
+## Linux
+
+`multidown-linux-x86_64` es un solo ejecutable (glibc 2.31 o superior, X11 o Wayland). Dale permiso de ejecución (`chmod +x`) y ábrelo. La primera vez descarga los mismos cuatro motores en `~/.local/share/multidown/bin`.
+
+- «Abrir» y «Mostrar en carpeta» usan `xdg-open`.
+- El selector de carpeta y de `cookies.txt` necesita `xdg-desktop-portal` (viene con GNOME y KDE).
+- Las sesiones se leen de los navegadores que haya en el `PATH`; Firefox también se busca en Snap y Flatpak.
+- Se compila con `scripts/build-linux.sh`.
+
 ## Compilar
 
 ```powershell

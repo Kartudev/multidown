@@ -398,10 +398,11 @@ fn failure<'a>(app: &'a App, error: &ProbeError) -> View<'a> {
     ]
     .spacing(12);
     // Solo se nombran los que están en este equipo.
+    // Solo Windows cifra las cookies de esos navegadores de modo que no se pueden leer.
     let locked: Vec<&str> = app
         .browsers
         .iter()
-        .filter(|b| matches!(b, Browser::Chrome | Browser::Edge | Browser::Brave))
+        .filter(|b| cfg!(windows) && matches!(b, Browser::Chrome | Browser::Edge | Browser::Brave))
         .map(|b| b.name())
         .collect();
     if offers_session && !locked.is_empty() {
